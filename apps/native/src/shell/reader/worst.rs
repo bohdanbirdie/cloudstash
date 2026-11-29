@@ -1,19 +1,14 @@
-//! Worst-case links for the reader page, in Cloudstash Dev only: a switch at the foot of the
-//! opened link swaps the real link for one whose every value is the hardest a real link could
-//! have (long, short, missing, in another script), so what breaks shows before a real link breaks
-//! it. The values enter where real ones do, as a `LinkItem` and a `Reading`.
+//! Worst-case links for the reader page's scenes in Cloudstash Dev: the real link swapped for one
+//! whose every value is the hardest a real link could have (long, short, missing, in another
+//! script), so what breaks shows before a real link breaks it. The values enter where real ones
+//! do, as a `LinkItem` and a `Reading`.
 
 use std::sync::Arc;
 
-use rune::{Cursor, El, row, text};
-
-use crate::State;
 use crate::livestore::library::LinkItem;
 use crate::reader::Reading;
 use crate::reader::x::{Author, Card, Media, Post};
-use crate::shell::{Look, font, now_ms};
-
-const CASES: [&str; 6] = ["Real", "Worst post", "Worst page", "Bare post", "Bare page", "Loading"];
+use crate::shell::now_ms;
 
 /// The worst post's video, which never loads.
 pub const VIDEO: &str = "https://video.example.test/clip.mp4";
@@ -144,27 +139,4 @@ pub fn case(at: usize, real: &LinkItem) -> Option<(LinkItem, Reading)> {
         5 => (link("Loading", long_domain), Reading::Loading),
         _ => return None,
     })
-}
-
-/// The switch between the real link and the worst cases, at the foot of the opened link.
-pub fn switch(at: usize, l: &Look) -> El {
-    let cases = CASES.iter().enumerate().fold(row().padding(2.0).gap(2.0).radius(9.0).fill(l.tile).border(1.0, l.line2), |cases, (i, name)| {
-        let on = i == at;
-        let case = row()
-            .key(format!("worst-{i}"))
-            .role("button")
-            .label((*name).to_owned())
-            .h(24.0)
-            .px(9.0)
-            .center()
-            .radius(7.0)
-            .cursor(Cursor::Pointer)
-            .child(text(*name).font(font(12.0, if on { 500.0 } else { 400.0 })).color(if on { l.fg } else { l.fg2 }))
-            .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
-                tx.instant();
-                s.fixture = i;
-            });
-        cases.child(if on { case.fill(l.active) } else { case.hover(l.hover) })
-    });
-    row().key("worst-switch").pin(Some(0.0), None, Some(0.0), Some(14.0)).center().child(cases)
 }

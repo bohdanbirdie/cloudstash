@@ -233,5 +233,4 @@ pub(super) fn opened(s: &State, link: &LinkItem, lead: f32, width: Option<f32>, 
                 .child(el().key("opened-divider").w_full().h(1.0).fill(solid(l.line2, l.panel)).live_opacity(divider()))
                 .child(row().w_full().grow(1.0).min_h(0.0).child(reading).children(side)),
         )
-        .children(crate::flavor::DEV.then(|| worst::switch(s.fixture, l)))
 }

@@ -138,7 +138,7 @@ pub(crate) struct State {
     screen: Option<shell::ScreenLink>,
     /// Whether the opened link's details column is put away.
     hide_details: bool,
-    /// Cloudstash Dev's worst-case data on the opened link (`shell::reader::worst`); 0 is the real link.
+    /// The worst-case data a Cloudstash Dev scene shows on the opened link (`shell::reader::worst`); 0 is the real link.
     fixture: usize,
     /// Whether ⌘ is held alone, and since when, for the sidebar's shortcut hints.
     hints: shell::Hints,
