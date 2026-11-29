@@ -35,6 +35,7 @@ pub struct Saved {
     auto_update: Option<bool>,
     sidebar_open: Option<bool>,
     sidebar_width: Option<f32>,
+    details: Option<bool>,
 }
 
 impl Saved {
@@ -48,6 +49,7 @@ impl Saved {
             auto_update: Some(!s.manual_updates),
             sidebar_open: Some(s.sidebar.is_open()),
             sidebar_width: Some(s.sidebar.width()),
+            details: Some(!s.hide_details),
         }
     }
 
@@ -63,6 +65,7 @@ impl Saved {
             None => shell::sidebar_state(),
         };
         s.sidebar.set_open(self.sidebar_open.unwrap_or(true));
+        s.hide_details = self.details == Some(false);
     }
 }
 
