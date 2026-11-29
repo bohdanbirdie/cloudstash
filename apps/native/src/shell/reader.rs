@@ -95,9 +95,10 @@ fn bar(s: &State, link: &LinkItem, lead: f32, fits: bool, l: &Look) -> El {
             .center_y()
             .child(text(format!("{} of {}", at + 1, list.len())).font(font(12.5, 400.0).features("'tnum' 1")).color(l.fg3).mr(4.0))
             .child(
-                button("page-previous", &UP, "Previous link", "Previous link", !first).on_press_tx(|s: &mut State, tx: &mut Tx| step_page(s, tx, -1)),
+                button("page-previous", &UP, "Previous link", "Previous link  ⌘↑", !first)
+                    .on_press_tx(|s: &mut State, tx: &mut Tx| step_page(s, tx, -1)),
             )
-            .child(button("page-next", &DOWN, "Next link", "Next link", !last).on_press_tx(|s: &mut State, tx: &mut Tx| step_page(s, tx, 1)))
+            .child(button("page-next", &DOWN, "Next link", "Next link  ⌘↓", !last).on_press_tx(|s: &mut State, tx: &mut Tx| step_page(s, tx, 1)))
     });
     let url = link.url.clone();
     let browser =

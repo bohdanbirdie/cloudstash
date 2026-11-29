@@ -80,6 +80,8 @@ Rationale:
   source as named rows, then its summary. The toolbar puts the column away,
   the app remembers that, and the column gives way when the window is too
   narrow for both.
+- ⌘↑ and ⌘↓ go to the link before and after it in the list, as the toolbar's
+  arrows do.
 - An adapter decides what a link reads as. An X post reads as the post: its
   author, text, media, link preview and quoted post, with no counts. Every
   other link shows its title, picture and description with an "Open in

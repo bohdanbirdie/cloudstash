@@ -1758,8 +1758,9 @@ fn on_display_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// While a link is shown: ↵ opens the preview all the way, ⌘↵ opens the link in the browser,
-/// ← and → step to the links beside it and Esc closes it. The digits stay out of the zoom.
-fn on_preview_key(s: &mut State, e: &KeyEvent) -> bool {
+/// ← and → step to the links beside it and Esc closes it; opened all the way, ⌘↑ and ⌘↓ step to
+/// them. The digits stay out of the zoom.
+fn on_preview_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some((link, full)) = previewed(s) else { return false };
     let step = |by: isize| {
         let list = shown(s);
@@ -1776,6 +1777,9 @@ fn on_preview_key(s: &mut State, e: &KeyEvent) -> bool {
             if let Some(id) = step(if e.key == Key::Left { -1 } else { 1 }) {
                 s.preview = Some(Preview { id, full });
             }
+        }
+        Key::Up | Key::Down if full && e.mods.cmd && !e.mods.alt && !e.mods.shift && !e.mods.ctrl => {
+            step_page(s, tx, if e.key == Key::Up { -1 } else { 1 });
         }
         Key::Escape if !full => s.preview = None,
         Key::Text(_) if !e.mods.cmd => {}
@@ -1829,7 +1833,7 @@ pub fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.palette.is_none() && on_display_key(s, e, tx) {
         return true;
     }
-    if s.palette.is_none() && on_preview_key(s, e) {
+    if s.palette.is_none() && on_preview_key(s, e, tx) {
         return true;
     }
     if s.palette.is_none() && pressed(e, tx, "mod+f") {
@@ -1924,6 +1928,40 @@ mod tests {
         assert_eq!(divider_opacity(0.0), 0.0);
         assert_eq!(divider_opacity(DIVIDER_RAMP / 2.0), 0.5);
         assert_eq!(divider_opacity(400.0), 1.0);
+    }
+
+    #[test]
+    fn command_up_and_down_step_through_the_links_only_once_one_is_opened_all_the_way() {
+        let key = |key: Key, cmd: bool| KeyEvent { key, mods: rune::Mods { cmd, ..rune::Mods::default() } };
+        let link = |id: &str, created_at: i64| LinkItem {
+            id: id.into(),
+            title: id.into(),
+            url: format!("https://{id}.test"),
+            domain: format!("{id}.test"),
+            image: None,
+            favicon: None,
+            description: None,
+            summary: None,
+            tags: Vec::new(),
+            status: "unread".into(),
+            created_at,
+            completed_at: None,
+            deleted_at: None,
+        };
+        let mut s = State { links: vec![link("a", 3), link("b", 2), link("c", 1)], place: Place::Tab(Tab::All), ..State::default() };
+        let tx = &mut Tx::default();
+        let order: Vec<String> = shown(&s).iter().map(|l| l.id.clone()).collect();
+        preview(&mut s, &order[1], false);
+        assert!(!on_preview_key(&mut s, &key(Key::Down, true), tx), "the small preview keeps ⌘↓");
+        preview(&mut s, &order[1], true);
+        assert!(on_preview_key(&mut s, &key(Key::Down, true), tx));
+        assert_eq!(s.preview, Some(Preview { id: order[2].clone(), full: true }));
+        assert!(on_preview_key(&mut s, &key(Key::Down, true), tx), "the last link stays");
+        assert_eq!(s.preview, Some(Preview { id: order[2].clone(), full: true }));
+        assert!(on_preview_key(&mut s, &key(Key::Up, true), tx));
+        assert!(on_preview_key(&mut s, &key(Key::Up, true), tx));
+        assert_eq!(s.preview, Some(Preview { id: order[0].clone(), full: true }));
+        assert!(!on_preview_key(&mut s, &key(Key::Down, false), tx), "↓ alone stays the page's scroll");
     }
 
     #[test]
