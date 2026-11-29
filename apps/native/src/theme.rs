@@ -43,6 +43,8 @@ pub struct Palette {
     pub outline_fill: Color,
     /// The shadow under a small raised card: faint in dark, where depth comes from the border.
     pub shadow: Color,
+    /// The soft square behind a site's mark where a link has no picture.
+    pub mark: Color,
 }
 
 /// The keyboard focus ring's width and its gap outside the control, in points.
@@ -77,6 +79,7 @@ pub fn palette(dark: bool) -> Palette {
             field: oklcha(1.0, 0.0, 0.0, 0.05),
             outline_fill: oklcha(1.0, 0.0, 0.0, 0.15 * 0.3),
             shadow: oklcha(0.0, 0.0, 0.0, 0.16),
+            mark: oklcha(1.0, 0.0, 0.0, 0.06),
         }
     } else {
         Palette {
@@ -106,6 +109,7 @@ pub fn palette(dark: bool) -> Palette {
             field: oklcha(0.0, 0.0, 0.0, 0.045),
             outline_fill: Color::TRANSPARENT,
             shadow: oklcha(0.0, 0.0, 0.0, 0.08),
+            mark: oklcha(0.0, 0.0, 0.0, 0.05),
         }
     }
 }

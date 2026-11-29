@@ -33,7 +33,7 @@ pub(super) fn viewer(s: &State, window: [f32; 2], bar: [f32; 4], lead: f32) -> O
 }
 
 use super::{
-    BACK, BROWSER, CLOSE, CRUMB_H, DETAILS, DOWN, FADE, GROW, Look, OPENING, UP, close_preview, divider_opacity, favicon, font, grown, kit, one_line,
+    BACK, BROWSER, CLOSE, CRUMB_H, DETAILS, DOWN, FADE, GROW, Look, OPENING, UP, close_preview, divider_opacity, font, grown, kit, one_line,
     place_name, scroll_bar, shown, solid, step_page,
 };
 use crate::State;
@@ -161,7 +161,7 @@ fn source_line(link: &LinkItem, facts: &[String], l: &Look) -> El {
         .gap(7.0)
         .center_y()
         .cursor(Cursor::Pointer)
-        .child(favicon(link, 14.0, l))
+        .child(super::picture::site_icon(link, 14.0, l))
         .child(text(link.domain.clone()).font(font(13.0, 400.0)).color(l.fg2).truncate().min_w(0.0).shrink())
         .on_press(move |_: &mut State| crate::open_link(&url));
     facts.iter().fold(row().w_full().gap(7.0).center_y().child(site), |line, fact| {

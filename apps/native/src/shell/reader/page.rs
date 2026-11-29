@@ -6,14 +6,13 @@ use rune::{Cursor, El, col, el, row, text};
 use super::lightbox::{self, Picture};
 use super::{GAP, source_line};
 use crate::State;
-use crate::images::{self, Request};
 use crate::livestore::library::LinkItem;
-use crate::shell::{Look, WHOLE, font, kbd};
+use crate::shell::{Look, WHOLE, font, kbd, picture, whole_picture};
 
 const RADIUS: f32 = 10.0;
 
 /// The page's picture, which opens over the window to be looked at closely.
-fn picture(s: &State, url: &str, l: &Look) -> El {
+fn zooms(s: &State, url: &str, l: &Look) -> El {
     let whole = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     let pictures = vec![Picture { url: url.to_owned(), size: (0, 0) }];
     let tile = el()
@@ -57,7 +56,11 @@ pub fn view(s: &State, link: &LinkItem, l: &Look) -> El {
         .gap(GAP)
         .child(source_line(link, &[], l))
         .child(text(link.title.clone()).font(font(26.0, 600.0).lh(32.0)).color(l.fg).wrap_anywhere().selectable(true))
-        .children(link.image.as_deref().filter(|url| !images::failed(&Request::whole(url, WHOLE))).map(|url| picture(s, url, l)))
+        .children(match link.image.as_deref().filter(|_| picture::has_picture(link, WHOLE)) {
+            Some(url) => Some(zooms(s, url, l)),
+            // No picture, or one that won't load: the site's mark in its place, as on a card.
+            None => whole_picture(link, l),
+        })
         .children(about.map(|t| text(t.to_owned()).font(font(16.0, 400.0).lh(26.0)).color(l.fg).wrap_anywhere().selectable(true)))
         .child(open)
 }

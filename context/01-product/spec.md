@@ -51,12 +51,27 @@ lifecycle.
 Duplicate URL saves within one workspace resolve to the existing link rather
 than creating parallel visible entries.
 
+In the Mac app a link's picture keeps its place whether it loads, is still
+loading, or never comes, so nothing moves when it arrives or fails. While it
+loads the place is a plain grey tile with no shimmer. A link with no picture,
+or one that won't load, shows its site's icon faded on a soft square in the
+middle of that place, or the site's initial when it has no icon: quiet enough
+for a screen full of them. A picture that won't load is not asked for again
+until the next day. Rationale:
+[decision 0005](./.decisions/0005-a-missing-picture-shows-the-site-mark.md).
+
+A page in the Mac app with no links shows one empty grid card at its real size,
+its picture's place dashed, over "No links in {page}". It is built from the
+page's name alone, so pages that are renamed or added later need nothing of
+their own. A search that matches nothing keeps its own empty page in the same
+style.
+
 ## Opened Link (Mac app)
 
 A link opened all the way is a reader page: it shows the original, to skim,
 read and copy without leaving the app, with one way on to the browser.
 Rationale:
-[decision 0005](./.decisions/0005-open-links-as-a-reader-page-fed-by-adapters.md).
+[decision 0006](./.decisions/0006-open-links-as-a-reader-page-fed-by-adapters.md).
 
 - The page is one centred reading column that holds only the original: a first
   line saying where it is from, then what the link reads as.
