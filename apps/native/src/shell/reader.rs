@@ -101,7 +101,7 @@ fn bar(s: &State, link: &LinkItem, lead: f32, fits: bool, l: &Look) -> El {
     let url = link.url.clone();
     let browser = button("page-browser", &BROWSER, "Open in browser", "⌘↵", true).on_press(move |_: &mut State| crate::open_link(&url));
     let details_name = if s.hide_details { "Show details" } else { "Hide details" };
-    let details = button("page-details", &DETAILS, details_name, "", fits).on_press(|s: &mut State| s.hide_details = !s.hide_details);
+    let details = button("page-details", &DETAILS, details_name, "⌘→", fits).on_press(|s: &mut State| s.hide_details = !s.hide_details);
     row()
         .key("opened-bar")
         .w_full()
