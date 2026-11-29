@@ -21,6 +21,7 @@ use crate::images::{self, Lane, Request};
 use crate::nav::{self, Place};
 use crate::search::{Evidence, Hit};
 use crate::shimmer::shimmer;
+use crate::tooltip::{Tip, WithTip};
 use crate::update::{self, Update};
 
 mod empty;
@@ -645,7 +646,7 @@ fn opened_bar(s: &State, lead: f32, l: &Look) -> El {
         .hover(l.hover)
         .press_scale(0.96)
         .cursor(Cursor::Pointer)
-        .help("Back  Esc")
+        .tip(Tip::new("Back").shortcut("Esc"))
         .child(icon(&BACK, 14.0).color(l.fg2))
         .child(text(place).font(font(13.5, 500.0)).color(l.fg))
         .on_press(|s: &mut State| s.preview = None);
@@ -1111,10 +1112,10 @@ fn card(link: &LinkItem, hit: Option<&Hit>, now: i64, zoom: Zoom, from: Option<Z
     let meta = fly(meta_id, meta.matched_crop().enter_delay(after));
     match zoom {
         Zoom::Pictures => card
-            .help(match evidence {
+            .tip(Tip::new(match evidence {
                 Some(e) => format!("{}\n{} · {}", link.title, e.field.label(), e.text),
                 None => link.title.clone(),
-            })
+            }))
             .child(picture),
         Zoom::Titles => card.child(picture).child(words(title(13.5, 18.2, 2), 0)).child(meta),
         Zoom::Summaries => card.child(picture).child(words(title(14.5, 19.5, 2), 3)).child(meta),

@@ -152,6 +152,25 @@ says. Rationale:
   every surface it sits on). It is the one ring that is not a see-through
   hairline.
 
+## Tooltips (Mac app)
+
+Every tooltip in the Mac app is one component, `apps/native/src/tooltip.rs`,
+modelled on Linear's. Rationale:
+[decision 0006](./.decisions/0006-mac-app-tooltips-follow-linear.md).
+
+- A short label, with the control's shortcut as one keycap per key after it.
+- The first tooltip shows after the pointer rests 0.5 s. While one shows, or
+  for 0.4 s after it hides, the next one shows at once.
+- A press, a key or a scroll hides it until the pointer leaves. It never takes
+  input or focus.
+- Moving keyboard focus onto a control shows its tooltip at once.
+- It opens under the control unless asked for another side, flips when there
+  is no room, and stays 8 points inside the window. It has no arrow.
+- It fades in over 120 ms and out over 80 ms; Reduce Motion shows it at once.
+- It is a popover surface (`popover` in `theme.rs`) with a see-through
+  hairline and a soft shadow; its corners are concentric with its keycaps'.
+- The menu bar icon's tooltip is the system's, which the app cannot draw.
+
 ## Plans
 
 [`src/lib/plan.ts`](../../src/lib/plan.ts) owns executable plan copy and default

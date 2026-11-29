@@ -10,6 +10,8 @@ use super::pane::{PaneMotion, PaneState, Peek, SidebarPeek};
 use super::toolbar::{TOOLBAR_HEIGHT, Toolbar};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
+use crate::tooltip::{Tip, WithTip};
+
 type Apply = Box<dyn FnOnce(El) -> El>;
 /// Delayed hover on an element: `(e, enter, leave, zone)` peeks the sidebar once the pointer
 /// rests on the toggle or the window's edge, and ends the peek once it stays out of the hold.
@@ -311,12 +313,13 @@ impl SplitView {
             let hover = p.hover.take();
             if let Some(tg) = p.toggle.take().filter(|_| toggle) {
                 let label = if open { "Hide sidebar" } else { "Show sidebar" };
-                let mut button =
-                    IconButton::new(&super::SIDEBAR).variant(IconButtonVariant::GhostMuted).control_size(t.size).label(label).help(label);
+                let mut button = IconButton::new(&super::SIDEBAR).variant(IconButtonVariant::GhostMuted).control_size(t.size).label(label);
+                let mut tip = Tip::new(label);
                 if let Some(sc) = t.shortcut {
                     button = button.shortcut(sc);
+                    tip = tip.shortcut(sc);
                 }
-                let mut button = button.build(k).expanded(open);
+                let mut button = button.build(k).tip(tip).expanded(open);
                 if t.unread {
                     // A tween ends where it says; a spring's exit would run on unseen for a while.
                     let dot = el().key("sidebar-toggle-unread").size(7.0, 7.0).radius(3.5).fill(c.bg_accent);

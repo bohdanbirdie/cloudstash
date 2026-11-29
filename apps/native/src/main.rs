@@ -25,6 +25,7 @@ mod shell_kit;
 mod shimmer;
 mod sphere;
 mod theme;
+mod tooltip;
 mod ui_state;
 mod update;
 
@@ -369,6 +370,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     sphere::hide();
     let t = theme::palette(cx.system_dark());
     cx.focus_ring(theme::FOCUS_RING.0, theme::FOCUS_RING.1, t.focus);
+    tooltip::install(cx);
     let opening = s.intro && matches!(s.phase, Phase::SignedIn(_)) && !matches!(s.sync, Sync::Failed(_));
     if !opening {
         sphere::cancel();
@@ -834,6 +836,16 @@ fn main() {
                 s.sidebar.set_open(false);
                 let id = s.links[0].id.clone();
                 shell::preview(s, &id, true);
+            }),
+            ("tooltip", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                tooltip::hold_open("Hide sidebar");
+            }),
+            ("tooltip-back", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                let id = s.links[0].id.clone();
+                shell::preview(s, &id, true);
+                tooltip::hold_open("Back");
             }),
             ("signed-in-worst", |s| worst_case_scene(s, Tab::Inbox)),
             ("places", |s| {

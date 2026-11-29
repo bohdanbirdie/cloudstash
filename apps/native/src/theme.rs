@@ -45,6 +45,8 @@ pub struct Palette {
     pub shadow: Color,
     /// The soft square behind a site's mark where a link has no picture.
     pub mark: Color,
+    /// A tooltip's surface: a step above the content card in dark, white in light.
+    pub popover: Color,
 }
 
 /// The keyboard focus ring's width and its gap outside the control, in points.
@@ -80,6 +82,7 @@ pub fn palette(dark: bool) -> Palette {
             outline_fill: oklcha(1.0, 0.0, 0.0, 0.15 * 0.3),
             shadow: oklcha(0.0, 0.0, 0.0, 0.16),
             mark: oklcha(1.0, 0.0, 0.0, 0.06),
+            popover: oklch(0.235, 0.0, 0.0),
         }
     } else {
         Palette {
@@ -110,6 +113,7 @@ pub fn palette(dark: bool) -> Palette {
             outline_fill: Color::TRANSPARENT,
             shadow: oklcha(0.0, 0.0, 0.0, 0.08),
             mark: oklcha(0.0, 0.0, 0.0, 0.05),
+            popover: oklch(1.0, 0.0, 0.0),
         }
     }
 }
