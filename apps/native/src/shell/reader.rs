@@ -32,7 +32,7 @@ pub(super) fn viewer(s: &State, window: [f32; 2], bar: [f32; 4], lead: f32) -> O
 }
 
 use super::{
-    BACK, BROWSER, CLOSE, CRUMB_H, DETAILS, DOWN, FADE, GROW, Look, OPENING, UP, close_preview, divider_opacity, font, grown, kit, one_line,
+    BACK, BROWSER, CLOSE, CRUMB_H, DETAILS, DOWN, FADE, GROW, Look, OPENING, Reveal, UP, close_preview, divider_opacity, font, grown, kit, one_line,
     place_name, scroll_bar, shown, solid, step_page,
 };
 use crate::State;
@@ -197,7 +197,7 @@ pub(super) fn opened(s: &State, link: &LinkItem, lead: f32, width: Option<f32>, 
         })
         .child(col().w_full().items_center().child(column))
         .key(format!("preview-text-{}", link.id))
-        .scroll_bar_styled(scroll_bar(l));
+        .scroll_bar_styled(scroll_bar(Reveal::Scroll, l));
     let reading = col().key("reader-reading").grow(1.0).min_w(0.0).h_full().child(reading);
     let fits = width.is_none_or(|w| w - side::WIDTH >= READING_MIN);
     let side = (!s.hide_details && fits).then(|| {

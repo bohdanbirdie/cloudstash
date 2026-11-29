@@ -13,7 +13,7 @@ use rune::{
     oklcha, rich, row, text, text_input,
 };
 
-use super::{ALL, ARCHIVE, DONE, FEED, GRID, INBOX, Look, RESET, RETURN, SEARCH, SIGN_OUT, Zoom, font, scroll_bar, solid};
+use super::{ALL, ARCHIVE, DONE, FEED, GRID, INBOX, Look, RESET, RETURN, Reveal, SEARCH, SIGN_OUT, Zoom, font, scroll_bar, solid};
 use rune_kit::ScrollBar;
 
 use crate::State;
@@ -329,7 +329,7 @@ pub fn layers(s: &State, l: &Look) -> Vec<El> {
         .fill(l.panel)
         .child(input)
         .child(line())
-        .child(col().w_full().h(LIST_H).child(list.scroll_bar_styled(scroll_bar(l))))
+        .child(col().w_full().h(LIST_H).child(list.scroll_bar_styled(scroll_bar(Reveal::Hover, l))))
         .child(line())
         .child(footer);
     let panel = lifted(panel, l).modal(true, |s: &mut State| s.palette = None);

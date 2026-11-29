@@ -1408,7 +1408,7 @@ fn page(s: &State, cx: &mut Cx<State>, dark: bool, l: &Look) -> El {
             if centered { page.items_center() } else { page }.child(body)
         });
     let opened = matches!(previewed(s), Some((_, true)));
-    let viewport = viewport.key("viewport").scroll_bar_styled(scroll_bar(l));
+    let viewport = viewport.key("viewport").scroll_bar_styled(scroll_bar(Reveal::Hover, l));
     col()
         .key("viewport-area")
         .w_full()
@@ -1632,9 +1632,24 @@ fn label(t: &str, l: &Look) -> El {
     text(t.to_uppercase()).font(font(11.0, 600.0)).color(l.fg3).mb(6.0)
 }
 
+/// When the app's scroll bar shows.
+#[derive(Clone, Copy)]
+enum Reveal {
+    /// While the pointer is anywhere over the area, or it scrolls: one big area, like the grid.
+    Hover,
+    /// Only while it scrolls (and a moment after) or the pointer is on the thumb, as on the
+    /// web: areas side by side, like the reader page and its details.
+    Scroll,
+}
+
 /// The app's scroll bar: thin, widening and darkening under the pointer.
-fn scroll_bar(l: &Look) -> ScrollBarStyle {
-    ScrollBarStyle::scroll_view(kit(l.dark)).width(6.0).hover_width(10.0).thumb(l.fg3.alpha(0.5)).thumb_hover(l.fg3.alpha(0.85))
+fn scroll_bar(reveal: Reveal, l: &Look) -> ScrollBarStyle {
+    let (thumb, thumb_hover) = (l.fg3.alpha(0.5), l.fg3.alpha(0.85));
+    let style = match reveal {
+        Reveal::Hover => ScrollBarStyle::scroll_view(kit(l.dark)),
+        Reveal::Scroll => ScrollBarStyle::menu_scroll(thumb, thumb_hover),
+    };
+    style.width(6.0).hover_width(10.0).thumb(thumb).thumb_hover(thumb_hover)
 }
 
 pub fn view(s: &State, account: &Account, cx: &mut Cx<State>) -> El {

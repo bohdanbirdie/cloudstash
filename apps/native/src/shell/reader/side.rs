@@ -8,7 +8,7 @@ use rune_kit::ScrollBar;
 
 use crate::State;
 use crate::livestore::library::LinkItem;
-use crate::shell::{BROWSER, FADE, Look, font, now_ms, one_line, saved, scroll_bar};
+use crate::shell::{BROWSER, FADE, Look, Reveal, font, now_ms, one_line, saved, scroll_bar};
 
 pub const WIDTH: f32 = 288.0;
 /// Between the rows and the summary, and between two rows: rows sit much closer than groups.
@@ -78,6 +78,6 @@ pub fn view(link: &LinkItem, top: f32, on_scroll: impl Fn(f32) + 'static, l: &Lo
         .on_scroll_offset(move |at| on_scroll(at.offset[1]))
         .child(groups)
         .key(format!("reader-side-{}", link.id))
-        .scroll_bar_styled(scroll_bar(l));
+        .scroll_bar_styled(scroll_bar(Reveal::Scroll, l));
     col().key("reader-details").role("complementary").label("Details").w(WIDTH).h_full().child(viewport)
 }
