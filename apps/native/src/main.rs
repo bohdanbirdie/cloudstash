@@ -218,9 +218,9 @@ impl Backend {
     /// Starts syncing the signed-in library into its own folder, one per server and library.
     fn open_library(&self, account: &Account) -> Result<Library, String> {
         let api_key = self.auth.api_key()?.ok_or("The saved session is missing its key.")?;
-        let (on_links, on_status) = (self.ui.clone(), self.ui.clone());
+        let (on_links, on_status, on_failure) = (self.ui.clone(), self.ui.clone(), self.ui.clone());
         let dir = self.libraries().join(&account.library_id);
-        images::open(dir.join("images"), &shell::IMAGE_SIZES);
+        images::open(dir.join("images"), &shell::IMAGE_SIZES, move || on_failure.update(|_, _| {}));
         Ok(library::start(
             library::Config { base: self.auth.base.clone(), library_id: account.library_id.clone(), api_key, dir },
             move |links| {

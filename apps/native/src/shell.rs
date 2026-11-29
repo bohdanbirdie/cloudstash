@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rune::{
     Color, Cursor, Curve, Cx, Easing, El, GrowthSpec, Icon, Key, KeyEvent, Live, LoopSpec, Mods, ScrollFade, ScrollSpec, Shadow, Side, Span, Spring,
-    SpringPair, SurfaceFit, TextStyle, Transition, Tx, Vec2, col, el, icon, oklch, oklcha, rich, row, text,
+    SpringPair, TextStyle, Transition, Tx, Vec2, col, el, icon, oklch, oklcha, rich, row, text,
 };
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 
@@ -25,6 +25,7 @@ use crate::update::{self, Update};
 
 mod find;
 mod palette;
+mod picture;
 use crate::livestore::library::{LinkItem, Tab};
 use crate::shell_kit::{PaneState, SidebarPeek, SidebarToggle, SplitView, TOOLBAR_HEIGHT, Toolbar, is_sidebar_toggle, pressed};
 use crate::{Phase, State, Sync};
@@ -89,6 +90,16 @@ impl Zoom {
     /// wide column shows a link much as the preview does.
     fn picture_aspect(self) -> f32 {
         if self == Zoom::Feed { 16.0 / 9.0 } else { 16.0 / 11.0 }
+    }
+
+    /// How wide the site's mark is on a card without a picture: it grows with the card.
+    fn mark(self) -> f32 {
+        match self {
+            Zoom::Pictures => 20.0,
+            Zoom::Titles => 24.0,
+            Zoom::Summaries => 28.0,
+            Zoom::Feed => 32.0,
+        }
     }
 
     /// One step closer (`by` 1) or further (−1), stopping at the ends.
@@ -224,6 +235,8 @@ struct Look {
     scrim: Color,
     /// Behind a card's picture while it loads, and behind a card without one.
     tile: Color,
+    /// The soft square behind a site's mark, where a picture would be (`picture::fill`).
+    mark: Color,
     /// The hairline inside a card's picture.
     ring: Color,
     /// Under a small raised card.
@@ -251,6 +264,7 @@ fn look(dark: bool) -> Look {
             shadow: t.shadow,
             scrim: oklcha(0.0, 0.0, 0.0, 0.3),
             tile: oklch(0.235, 0.0, 0.0),
+            mark: oklcha(1.0, 0.0, 0.0, 0.06),
             ring: oklcha(1.0, 0.0, 0.0, 0.08),
             dark: true,
         }
@@ -272,6 +286,7 @@ fn look(dark: bool) -> Look {
             shadow: t.shadow,
             scrim: oklcha(0.0, 0.0, 0.0, 0.06),
             tile: oklch(0.965, 0.0, 0.0),
+            mark: oklcha(0.0, 0.0, 0.0, 0.05),
             ring: oklcha(0.0, 0.0, 0.0, 0.08),
             dark: false,
         }
@@ -957,31 +972,12 @@ fn month_day(days: i64) -> (usize, i64) {
     (month as usize, day)
 }
 
-/// A link's favicon, or its domain's initial when there's none or it can't be loaded.
-fn favicon(link: &LinkItem, size: f32, l: &Look) -> El {
-    match link.favicon.as_deref().map(|url| Request::new(url, FAVICON, Lane::Icon)).filter(|r| !images::failed(r)) {
-        Some(req) => el().size(size, size).radius(4.0).fill(l.tile).pixels_fit(&images::picture(&req), SurfaceFit::Fill),
-        None => {
-            let initial: String = link.domain.chars().take(1).flat_map(char::to_uppercase).collect();
-            row().size(size, size).center().radius(4.0).fill(l.tile).child(text(initial).font(font(size * 0.57, 600.0)).color(l.fg2))
-        }
-    }
-}
-
-/// A link's picture, or its title on a tile when it has none.
+/// A link's picture on its card, or the site's mark when it has none or it won't load.
 fn picture(link: &LinkItem, radius: f32, zoom: Zoom, l: &Look) -> El {
     let ring = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius).border(1.0, l.ring);
     let tile = el().w_full().aspect_ratio(zoom.picture_aspect()).radius(radius).clip_rounded(radius).fill(l.tile);
-    let tile = match &link.image {
-        Some(url) if zoom == Zoom::Feed => tile
-            .pixels_fit(&images::picture(&Request::whole(url, PICTURE)), SurfaceFit::Fill)
-            .child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(&images::picture(&Request::whole(url, WHOLE)), SurfaceFit::Fill)),
-        Some(url) => tile.pixels_fit(&images::picture(&Request::whole(url, PICTURE)), SurfaceFit::Fill),
-        None => {
-            tile.padding(14.0).child(text(one_line(&link.title)).font(font(13.0, 400.0).lh(18.85)).color(l.fg2).w_full().wrap_anywhere().max_lines(6))
-        }
-    };
-    tile.child(ring)
+    let sizes: &[(u32, u32)] = if zoom == Zoom::Feed { &[PICTURE, WHOLE] } else { &[PICTURE] };
+    picture::fill(tile, link, sizes, zoom.mark(), l).child(ring)
 }
 
 /// What a card says about a link under its title: the summary, else the description.
@@ -1041,7 +1037,7 @@ fn card(link: &LinkItem, hit: Option<&Hit>, now: i64, zoom: Zoom, from: Option<Z
         .w_full()
         .gap(6.0)
         .center_y()
-        .child(favicon(link, 14.0, l))
+        .child(picture::site_icon(link, 14.0, l))
         .child(site.font(font(12.0, 400.0)).truncate().grow(1.0).min_w(0.0))
         .child(text(ago(link.created_at, now)).font(font(12.0, 400.0)).color(l.fg3).group_color(l.fg2));
     let (url, id) = (link.url.clone(), link.id.clone());
@@ -1060,7 +1056,7 @@ fn card(link: &LinkItem, hit: Option<&Hit>, now: i64, zoom: Zoom, from: Option<Z
         .cursor(Cursor::Pointer)
         .hover_group()
         .on_hover_change({
-            let (image, id) = (link.image.clone(), link.id.clone());
+            let (image, id) = (link.image.clone().filter(|_| picture::has_picture(link, PICTURE)), link.id.clone());
             move |s: &mut State, inside, tx: &mut Tx| {
                 if inside {
                     s.hovered = Some(id.clone());
@@ -1295,20 +1291,7 @@ fn ghosts(s: &State, zoom: Zoom, at: usize, card: [f32; 4], land: f32, v: [f32; 
 /// A copy of each of the first cards' pictures, for the opening to fly in (`sphere::opening`).
 pub fn opening_pictures(s: &State, dark: bool) -> Vec<(String, El)> {
     let l = look(dark);
-    shown(s)
-        .into_iter()
-        .take(60)
-        .map(|link| {
-            let tile = el().fill(l.tile);
-            (
-                link.id.clone(),
-                match &link.image {
-                    Some(url) => tile.pixels_fit(&images::picture(&Request::whole(url, PICTURE)), SurfaceFit::Fill),
-                    None => tile,
-                },
-            )
-        })
-        .collect()
+    shown(s).into_iter().take(60).map(|link| (link.id.clone(), picture::fill(el().fill(l.tile), link, &[PICTURE], Zoom::Titles.mark(), &l))).collect()
 }
 
 /// The prototype's grid: cards in as many columns as fit at the zoom, built a row at a time as
@@ -1478,24 +1461,14 @@ fn saved(created_ms: i64, now_ms: i64) -> String {
 
 /// The link's picture on the preview and the opened link, as the web app shows it: as wide as
 /// its place at a fixed 16:9, filled and cropped when its shape differs, so stepping between
-/// links never moves the text; None when the link has none. The sharper copy draws over the
-/// card's, so the card's shows until it loads and it shows the moment it does.
+/// links never moves the text; None when the link has none, and the site's mark when it won't
+/// load. The sharper copy draws over the card's, so the card's shows until it loads and it shows
+/// the moment it does.
 fn whole_picture(link: &LinkItem, l: &Look) -> Option<El> {
-    let url = link.image.as_deref()?;
-    let sharper = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(&images::picture(&Request::whole(url, WHOLE)), SurfaceFit::Fill);
+    link.image.as_ref()?;
     let ring = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(10.0).border(1.0, l.ring);
-    Some(
-        el().key("preview-picture")
-            .w_full()
-            .aspect_ratio(16.0 / 9.0)
-            .radius(10.0)
-            .clip_rounded(10.0)
-            .fill(l.tile)
-            .pixels_fit(&images::picture(&Request::whole(url, PICTURE)), SurfaceFit::Fill)
-            .child(sharper)
-            .child(ring)
-            .a11y_hidden(),
-    )
+    let tile = el().key("preview-picture").w_full().aspect_ratio(16.0 / 9.0).radius(10.0).clip_rounded(10.0).fill(l.tile).a11y_hidden();
+    Some(picture::fill(tile, link, &[PICTURE, WHOLE], 32.0, l).child(ring))
 }
 
 /// The page text the preview and the opened link show. The reader's text comes later; until then
@@ -1594,7 +1567,7 @@ fn peek(link: &LinkItem, picture: Option<El>, l: &Look) -> El {
         .w_full()
         .gap(6.0)
         .center_y()
-        .child(favicon(link, 14.0, l))
+        .child(picture::site_icon(link, 14.0, l))
         .child(text(link.domain.clone()).font(font(12.5, 400.0)).color(l.fg3))
         .child(text("·").font(font(12.5, 400.0)).color(l.fg3))
         .child(text(saved(link.created_at, now)).font(font(12.5, 400.0).features("'tnum' 1")).color(l.fg3));
@@ -1673,7 +1646,7 @@ fn opened(s: &State, link: &LinkItem, lead: f32, l: &Look) -> El {
         .gap(6.0)
         .center_y()
         .cursor(Cursor::Pointer)
-        .child(favicon(link, 14.0, l))
+        .child(picture::site_icon(link, 14.0, l))
         .child(text(link.domain.clone()).font(font(12.5, 500.0)).color(l.fg))
         .child(icon(&BROWSER, 12.0).color(l.fg3))
         .on_press(move |_: &mut State| crate::open_link(&url));

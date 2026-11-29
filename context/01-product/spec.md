@@ -51,6 +51,15 @@ lifecycle.
 Duplicate URL saves within one workspace resolve to the existing link rather
 than creating parallel visible entries.
 
+In the Mac app a link's picture keeps its place whether it loads, is still
+loading, or never comes, so nothing moves when it arrives or fails. While it
+loads the place is a plain grey tile with no shimmer. A link with no picture,
+or one that won't load, shows its site's icon faded on a soft square in the
+middle of that place, or the site's initial when it has no icon: quiet enough
+for a screen full of them. A picture that won't load is not asked for again
+until the next day. Rationale:
+[decision 0005](./.decisions/0005-a-missing-picture-shows-the-site-mark.md).
+
 ## Search and Organization
 
 Search executes against local SQLite and requires every query word to match at
