@@ -4,8 +4,8 @@
 //! to, and hands the place back when it closes: Esc, F or the button.
 
 use rune::{
-    App, AppHandle, AppSpec, Cx, DisplayTarget, El, FontSmoothing, Key, KeyEvent, MacWindowOptions, OverlayPlacement, Player, SurfaceFit, Transition,
-    Tx, WindowHandle, WindowOptions, WindowSpec, el,
+    App, AppHandle, AppSpec, Cx, DisplayTarget, El, FontSmoothing, Key, KeyEvent, MacWindowOptions, OverlayPlacement, Player, PlayerState,
+    SurfaceFit, Transition, Tx, WindowHandle, WindowOptions, WindowSpec, el,
 };
 
 use super::video;
@@ -80,17 +80,21 @@ pub fn open(s: &mut State, url: &str, player: &Player) {
     s.x_theatre = true;
 }
 
-/// The window closed: the post's video goes on from where this one got to.
+/// The window closed: the post's video takes over where this one got to, playing or paused and
+/// muted or not as it was.
 fn closed(s: &mut Screen, _: &mut Tx) {
     let Some(player) = s.player.take() else { return };
+    let (at, muted, playing) = (player.time(), player.muted(), player.is_playing() && player.state() != PlayerState::Ended);
     player.pause();
-    let at = player.time();
     if let Some(main) = &s.main {
         main.update(move |s, _| {
             s.x_theatre = false;
             if let Some((_, player)) = &s.x_video {
+                player.set_muted(muted);
                 player.seek(at);
-                player.play();
+                if playing {
+                    player.play();
+                }
             }
         });
     }
