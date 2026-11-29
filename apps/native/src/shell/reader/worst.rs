@@ -15,6 +15,8 @@ use crate::shell::{Look, font, now_ms};
 
 const CASES: [&str; 6] = ["Real", "Worst post", "Worst page", "Bare post", "Bare page", "Loading"];
 
+/// The worst post's video, which never loads.
+pub const VIDEO: &str = "https://video.example.test/clip.mp4";
 /// A picture that never loads.
 const MISSING: &str = "https://images.example.test/missing.png";
 const LONG_URL: &str = "https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved";
@@ -46,7 +48,12 @@ fn worst_post() -> Post {
         links: linked(&text, &[LONG_URL, "@thisisaverylongusernamethatisallowed", "#customer-feedback-from-enterprise-onboarding"]),
         text,
         truncated: true,
-        media: vec![picture(4000, 200), picture(200, 4000), Media { image: MISSING.to_owned(), size: (0, 0), video: None, gif: false }],
+        media: vec![
+            picture(4000, 200),
+            picture(200, 4000),
+            Media { image: MISSING.to_owned(), size: (0, 0), video: None, gif: false },
+            Media { video: Some(VIDEO.to_owned()), ..picture(1280, 720) },
+        ],
         card: None,
         quote: Some(Box::new(Post {
             url: LONG_URL.to_owned(),

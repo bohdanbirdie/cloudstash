@@ -66,9 +66,20 @@ Rationale:
   the app remembers that, and the column gives way when the window is too
   narrow for both.
 - An adapter decides what a link reads as. An X post reads as the post: its
-  author, text, media, link preview and quoted post, with no counts. Its
-  pictures open in a viewer and its videos play in place. Every other link
-  shows its title, picture and description with an "Open in browser" button.
+  author, text, media, link preview and quoted post, with no counts. Every
+  other link shows its title, picture and description with an "Open in
+  browser" button.
+- Any picture in the page (a post's, a link card's, a quoted post's, a plain
+  page's) grows out of its place to fill the window on a black stage, between
+  the app's own toolbar (the zoom, the way to the browser) and
+  which picture this is. It zooms, pans and slides to the next picture; Esc or
+  a click beside it sends it back. A right click on a picture copies it or its
+  address.
+- A post's video plays in place under the app's own controls (play, a bar to
+  drag, the time, the sound, full screen), which show under the pointer and
+  while it is paused. Full screen plays it in a window of its own that fills
+  the screen; the app's window stays as it is. Videos are streamed, never
+  saved.
 - Adapters read the original when a link is first opened in a run and keep it
   in memory. Nothing they read is saved or synced.
 - Changing the open link swaps the page at once, with no motion. The toolbar's

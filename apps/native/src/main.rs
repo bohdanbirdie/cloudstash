@@ -119,8 +119,20 @@ pub(crate) struct State {
     preview: Option<shell::Preview>,
     /// The X post video playing in the opened link, by its address.
     x_video: Option<(String, rune::Player)>,
+    /// The link that video is in: it stops when another link is opened or this one closes.
+    x_video_link: String,
+    /// Where that video's bar is being dragged to, in seconds.
+    x_scrub: Option<f64>,
+    /// The video's time and state as its controls last drew them.
+    x_video_seen: (f64, u8),
     /// The X post's pictures, shown big over the opened link.
     lightbox: Option<shell::Lightbox>,
+    /// How far the picture shown big is zoomed and panned.
+    picture_zoom: shell::PictureZoom,
+    /// Whether the video is showing over the whole screen, in its own window.
+    x_theatre: bool,
+    /// The way to that window.
+    screen: Option<shell::ScreenLink>,
     /// Whether the opened link's details column is put away.
     hide_details: bool,
     /// Cloudstash Dev's worst-case data on the opened link (`shell::reader::worst`); 0 is the real link.
@@ -169,7 +181,8 @@ fn new_state() -> State {
 
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     ui_state::poll(s, now, tx);
-    shell::poll_hints(s, now)
+    let video = shell::poll_video(s, tx);
+    shell::poll_hints(s, now) || video
 }
 
 #[derive(Clone)]
@@ -711,6 +724,14 @@ fn signed_in_scene(s: &mut State, tab: Tab) {
 /// Worst-case links after Emil Kowalski's break-ui catalog, shaped like the library's: an X
 /// post's title with line breaks and emoji, a bare URL as the title, a one-letter title, markup
 /// that must stay literal, a long host, and enough links to scroll. English only for now.
+/// The first link opened all the way, as Cloudstash Dev's worst-case post.
+fn reader_scene(s: &mut State) {
+    signed_in_scene(s, Tab::Inbox);
+    let id = s.links[0].id.clone();
+    shell::preview(s, &id, true);
+    s.fixture = 1;
+}
+
 fn worst_case_scene(s: &mut State, tab: Tab) {
     signed_in_scene(s, tab);
     let link = |id: String, title: &str, url: &str, status: &str, created_at: i64| LinkItem {
@@ -843,6 +864,19 @@ fn main() {
                 let id = s.links[0].id.clone();
                 shell::preview(s, &id, true);
             }),
+            ("reader", reader_scene),
+            ("reader-picture", |s| {
+                reader_scene(s);
+                let pictures = [(4000, 200), (200, 4000), (1600, 1200)]
+                    .map(|(w, h)| shell::Picture { url: format!("https://placehold.co/{w}x{h}.png"), size: (w, h) })
+                    .to_vec();
+                s.lightbox = Some(shell::Lightbox { pictures, at: 2 });
+            }),
+            ("reader-video", |s| {
+                reader_scene(s);
+                s.x_video = Some((shell::WORST_VIDEO.to_owned(), rune::Player::file("missing.mp4")));
+                s.x_video_link = s.preview.as_ref().map(|p| p.id.clone()).unwrap_or_default();
+            }),
             ("signed-in-worst", |s| worst_case_scene(s, Tab::Inbox)),
             ("places", |s| {
                 worst_case_scene(s, Tab::Inbox);
@@ -968,6 +1002,7 @@ fn main() {
     })
     .chrome(Chrome { full_size_content: true, traffic_lights: Some((21.0, 21.0)), drag_regions: true })
     .tab_visits_controls(true)
+    .media_keys()
     .font_smoothing(FontSmoothing::Off)
     .on_frame_encoded({
         if flavor::DEV {
@@ -986,6 +1021,7 @@ fn main() {
     .on_open_url(open_url)
     .menu_item(MenuItem::new("Settings…", |s: &mut State, _| settings::open(s)).key_equivalent("cmd+comma".parse().expect("a valid shortcut")));
     let (settings_ui, settings_window) = app.window(settings::window(FONTS, NOTO_SANS));
+    let (screen_ui, screen_window) = app.window(shell::screen_window(FONTS, NOTO_SANS));
     let auth = match Auth::from_env() {
         Ok(auth) => Arc::new(auth),
         Err(e) => {
@@ -1015,9 +1051,11 @@ fn main() {
     };
     let stored = backend.clone();
     let link = settings::link(settings_ui, settings_window, backend.ui.clone());
+    let screen = shell::screen_link(screen_ui, screen_window, backend.ui.clone());
     backend.ui.update(move |s, tx| {
         s.backend = Some(stored);
         s.settings = Some(link);
+        s.screen = Some(screen);
         if let Some(link) = s.early_link.take() {
             open_url(s, &link, tx);
         }

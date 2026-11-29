@@ -3,12 +3,13 @@
 
 use rune::{Color, Cursor, El, Span, SurfaceFit, col, el, icon, oklcha, rich, row, text};
 
-use super::{GAP, Lightbox, source_line};
+use super::lightbox::{self, Picture};
+use super::{GAP, screen, source_line, video};
 use crate::State;
 use crate::images::{self, Lane, Request};
 use crate::livestore::library::LinkItem;
 use crate::reader::x::{Card, Post};
-use crate::shell::{AVATAR, Look, PLAY, VERIFIED, WHOLE, font};
+use crate::shell::{AVATAR, EXPAND, Look, PLAY, VERIFIED, WHOLE, font};
 
 /// The corners of the post's media, its link preview and its quoted post.
 const RADIUS: f32 = 14.0;
@@ -88,27 +89,41 @@ fn body(post: &Post, size: f32, lh: f32, l: &Look) -> El {
         .on_link(|_: &mut State, href: &str, _: &mut rune::Tx| crate::open_link(href))
 }
 
-/// One picture or video, filling its box; a picture opens the lightbox, a video plays in place.
-fn media(s: &State, post: &Post, i: usize, l: &Look) -> El {
+/// One picture or video, filling its box, whose `corners` are the gallery's where it reaches
+/// them. A picture grows onto the stage over the window, leaving its tile empty while it's
+/// there, and comes back with these corners. A video plays in place under its controls, a GIF
+/// without them, and leaves its first frame behind while it shows over the whole screen.
+fn media(s: &State, post: &Post, i: usize, corners: [f32; 4], l: &Look) -> El {
     let m = &post.media[i];
-    let tile = el().fill(l.tile).cursor(Cursor::Pointer);
+    let tile = el().fill(l.tile).corners(corners).cursor(Cursor::Pointer);
+    let still = || images::picture(&Request::whole(&m.image, WHOLE));
     let Some(video) = m.video.clone() else {
-        let pictures: Vec<String> = post.media.iter().filter(|m| m.video.is_none()).map(|m| m.image.clone()).collect();
-        let at = pictures.iter().position(|p| *p == m.image).unwrap_or(0);
-        return tile
-            .pixels_fit(&images::picture(&Request::whole(&m.image, WHOLE)), SurfaceFit::Fill)
-            .on_press(move |s: &mut State| s.lightbox = Some(Lightbox { pictures: pictures.clone(), at }));
+        let pictures: Vec<Picture> =
+            post.media.iter().filter(|m| m.video.is_none()).map(|m| Picture { url: m.image.clone(), size: m.size }).collect();
+        let at = pictures.iter().position(|p| p.url == m.image).unwrap_or(0);
+        let picture = lightbox::still(s, format!("x-tile-picture-{i}"), &m.image, corners);
+        let tile = tile.children(picture).on_press(move |s: &mut State| lightbox::open(s, pictures.clone(), at));
+        return lightbox::menu(tile, &m.image);
     };
     if let Some((_, player)) = s.x_video.as_ref().filter(|(u, _)| *u == video) {
-        let player = player.clone();
-        return tile.fill(Color::BLACK).video(&player, SurfaceFit::Fit).on_press(
-            move |_: &mut State| {
-                if player.is_playing() { player.pause() } else { player.play() }
-            },
-        );
+        if s.x_theatre || s.lightbox.is_some() {
+            return tile.pixels_fit(&still(), SurfaceFit::Fill);
+        }
+        let tile = tile.fill(Color::BLACK).clip_corners(corners).video(player, SurfaceFit::Fit).hover_group().on_press({
+            let player = player.clone();
+            move |_: &mut State| video::toggle(&player)
+        });
+        if m.gif {
+            return tile;
+        }
+        let full = video::button("x-video-size", &EXPAND, "Full screen").on_press({
+            let player = player.clone();
+            move |s: &mut State| screen::open(s, &video, &player)
+        });
+        return tile.child(video::controls(player, s.x_scrub, |s: &mut State, to| s.x_scrub = to, full, 8.0));
     }
     let gif = m.gif;
-    tile.pixels_fit(&images::picture(&Request::whole(&m.image, WHOLE)), SurfaceFit::Fill).child(play(56.0)).on_press(move |s: &mut State| {
+    tile.pixels_fit(&still(), SurfaceFit::Fill).child(play(56.0)).on_press(move |s: &mut State| {
         if let Some((_, old)) = &s.x_video {
             old.pause();
         }
@@ -116,45 +131,54 @@ fn media(s: &State, post: &Post, i: usize, l: &Look) -> El {
         player.set_looping(gif);
         player.set_muted(gif);
         player.play();
+        s.x_scrub = None;
         s.x_video = Some((video.clone(), player));
+        s.x_video_link = s.preview.as_ref().map(|p| p.id.clone()).unwrap_or_default();
     })
 }
 
 /// The post's media as X tiles it, inside the column so nothing scrolls sideways: one at its own
 /// shape; two side by side; three with the first as tall as the other two; four in a square.
 fn gallery(s: &State, post: &Post, l: &Look) -> Option<El> {
-    let tile = |i: usize| media(s, post, i, l).w_full().grow(1.0).min_h(0.0);
-    let stack = |a: usize, b: usize| col().h_full().gap(TILE_GAP).child(tile(a)).child(tile(b));
+    // Which of the gallery's corners a tile reaches: top left, top right, bottom right, bottom left.
+    let tile = |i: usize, reaches: [bool; 4]| media(s, post, i, reaches.map(|r| if r { RADIUS } else { 0.0 }), l).w_full().grow(1.0).min_h(0.0);
+    let (left, right) = ([true, false, false, true], [false, true, true, false]);
+    let (tl, tr, br, bl) = ([true, false, false, false], [false, true, false, false], [false, false, true, false], [false, false, false, true]);
+    let stack = |a: El, b: El| col().h_full().gap(TILE_GAP).child(a).child(b);
+    let pair = || row().equal_columns(2).gap(TILE_GAP);
     let (shape, tiles) = match post.media.len() {
         0 => return None,
-        1 => (post.media[0].aspect().clamp(0.75, 2.4), tile(0).h_full()),
-        2 => (16.0 / 9.0, row().equal_columns(2).gap(TILE_GAP).child(tile(0).h_full()).child(tile(1).h_full())),
-        3 => (16.0 / 9.0, row().equal_columns(2).gap(TILE_GAP).child(tile(0).h_full()).child(stack(1, 2))),
-        _ => (16.0 / 9.0, row().equal_columns(2).gap(TILE_GAP).child(stack(0, 2)).child(stack(1, 3))),
+        1 => (post.media[0].aspect().clamp(0.75, 2.4), tile(0, [true; 4]).h_full()),
+        2 => (16.0 / 9.0, pair().child(tile(0, left).h_full()).child(tile(1, right).h_full())),
+        3 => (16.0 / 9.0, pair().child(tile(0, left).h_full()).child(stack(tile(1, tr), tile(2, br)))),
+        _ => (16.0 / 9.0, pair().child(stack(tile(0, tl), tile(2, bl))).child(stack(tile(1, tr), tile(3, br)))),
     };
-    Some(
-        el().w_full()
-            .aspect_ratio(shape)
-            .radius(RADIUS)
-            .clip_rounded(RADIUS)
-            .child(tiles.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-            .child(ring(RADIUS, l)),
-    )
+    Some(el().w_full().aspect_ratio(shape).radius(RADIUS).child(tiles.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).child(ring(RADIUS, l)))
+}
+
+/// `tile` showing the one picture at `url`, which a click opens over the window and a right
+/// click offers to copy.
+fn zooms(s: &State, tile: El, key: &str, url: &str, size: (u32, u32), corners: [f32; 4]) -> El {
+    let pictures = vec![Picture { url: url.to_owned(), size }];
+    let tile = tile
+        .key(key.to_owned())
+        .cursor(Cursor::ZoomIn)
+        .children(lightbox::still(s, format!("{key}-still"), url, corners))
+        .on_press(move |s: &mut State| lightbox::open(s, pictures.clone(), 0));
+    lightbox::menu(tile, url)
 }
 
 /// The link preview X shows under a post: the picture, the site and the title.
-fn card(card: &Card, l: &Look) -> El {
+fn card(s: &State, card: &Card, l: &Look) -> El {
     col()
         .w_full()
         .radius(RADIUS)
-        .clip_rounded(RADIUS)
         .cursor(Cursor::Pointer)
         .hover(l.hover)
-        .children(card.image.as_ref().map(|(u, (w, h))| {
-            el().w_full()
-                .aspect_ratio(if *h == 0 { 1.91 } else { *w as f32 / *h as f32 })
-                .fill(l.tile)
-                .pixels_fit(&images::picture(&Request::whole(u, WHOLE)), SurfaceFit::Fill)
+        .children(card.image.as_ref().map(|(u, size)| {
+            let top = [RADIUS, RADIUS, 0.0, 0.0];
+            let tile = el().w_full().aspect_ratio(if size.1 == 0 { 1.91 } else { size.0 as f32 / size.1 as f32 }).corners(top).fill(l.tile);
+            zooms(s, tile, "x-card-picture", u, *size, top)
         }))
         .child(
             col()
@@ -170,16 +194,15 @@ fn card(card: &Card, l: &Look) -> El {
 }
 
 /// A quoted post, smaller and framed; a click opens it on x.com.
-fn quote(q: &Post, l: &Look) -> El {
+fn quote(s: &State, q: &Post, l: &Look) -> El {
     let head = row().w_full().gap(8.0).center_y().child(avatar(q.author.avatar.as_deref(), 22.0, l)).child(byline(q, 14.0, true, l));
     let picture = q.media.first().map(|m| {
-        el().w_full()
-            .h(220.0)
-            .radius(RADIUS - QUOTE_PAD)
-            .clip_rounded(RADIUS - QUOTE_PAD)
-            .fill(l.tile)
-            .pixels_fit(&images::picture(&Request::whole(&m.image, WHOLE)), SurfaceFit::Fill)
-            .children(m.video.is_some().then(|| play(44.0)))
+        let radius = RADIUS - QUOTE_PAD;
+        let tile = el().w_full().h(220.0).radius(radius).fill(l.tile);
+        if m.video.is_some() {
+            return tile.clip_rounded(radius).pixels_fit(&images::picture(&Request::whole(&m.image, WHOLE)), SurfaceFit::Fill).child(play(44.0));
+        }
+        zooms(s, tile, "x-quote-picture", &m.image, m.size, [radius; 4])
     });
     col()
         .w_full()
@@ -213,8 +236,8 @@ pub fn view(s: &State, link: &LinkItem, post: &Post, l: &Look) -> El {
             text("Read the whole post on X").font(font(15.0, 500.0)).color(l.accent).cursor(Cursor::Pointer).on_press(open_url(post.url.clone()))
         }))
         .children(gallery(s, post, l))
-        .children(post.card.as_ref().filter(|_| post.media.is_empty()).map(|c| card(c, l)))
-        .children(post.quote.as_deref().map(|q| quote(q, l)))
+        .children(post.card.as_ref().filter(|_| post.media.is_empty()).map(|c| card(s, c, l)))
+        .children(post.quote.as_deref().map(|q| quote(s, q, l)))
 }
 
 /// The post's shape while it loads.

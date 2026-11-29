@@ -7,7 +7,9 @@
 mod lightbox;
 mod page;
 mod post;
+mod screen;
 mod side;
+mod video;
 mod worst;
 
 use std::cell::RefCell;
@@ -16,8 +18,19 @@ use std::sync::OnceLock;
 use rune::{Cursor, El, Icon, Live, ScrollFade, ScrollSpec, Transition, Tx, col, el, icon, row, text};
 use rune_kit::ScrollBar;
 
-pub use lightbox::Lightbox;
-pub(super) use lightbox::view as lightbox;
+pub use lightbox::{Lightbox, Picture, PictureZoom};
+pub(super) use screen::leave as leave_screen;
+pub use screen::{Link as ScreenLink, link as screen_link, window as screen_window};
+pub(super) use video::media_key;
+pub use video::poll as poll_video;
+pub use worst::VIDEO as WORST_VIDEO;
+
+/// A page's picture, over the whole window; `bar` is where the opened link's toolbar is in it
+/// and `lead` where that toolbar's first control starts.
+pub(super) fn viewer(s: &State, window: [f32; 2], bar: [f32; 4], lead: f32) -> Option<El> {
+    crate::images::hold(s.lightbox.as_ref().map(lightbox::held).unwrap_or_default());
+    s.lightbox.as_ref().map(|lb| lightbox::view(s, lb, window, bar, lead))
+}
 
 use super::{
     BACK, BROWSER, CLOSE, CRUMB_H, DETAILS, DOWN, FADE, GROW, Look, OPENING, UP, close_preview, divider_opacity, favicon, font, grown, kit, one_line,
@@ -169,7 +182,7 @@ pub(super) fn opened(s: &State, link: &LinkItem, lead: f32, width: Option<f32>, 
     let content = match reading {
         Reading::Post(post) => post::view(s, link, &post, l),
         Reading::Loading => post::loading(link, l),
-        Reading::Page => page::view(link, l),
+        Reading::Page => page::view(s, link, l),
     };
     let column = col().w_full().max_w(COLUMN_W + 2.0 * COLUMN_PAD).px(COLUMN_PAD).pt(TOP).pb(BOTTOM).child(content);
     let reading = col()

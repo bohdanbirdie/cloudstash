@@ -30,7 +30,7 @@ use crate::livestore::library::{LinkItem, Tab};
 use crate::shell_kit::{PaneState, SidebarPeek, SidebarToggle, SplitView, TOOLBAR_HEIGHT, Toolbar, is_sidebar_toggle, pressed};
 use crate::{Phase, State, Sync};
 pub use palette::{Palette, toggle as toggle_palette};
-pub use reader::Lightbox;
+pub use reader::{Lightbox, Picture, PictureZoom, ScreenLink, WORST_VIDEO, poll_video, screen_link, screen_window};
 
 const SIDEBAR_W: f32 = 248.0;
 const SIDEBAR_MIN: f32 = 200.0;
@@ -220,6 +220,15 @@ static VERIFIED: Icon = glyph!(
     r#"<path d="M8 1.8 9.6 3.1l2 -.1.6 1.9 1.6 1.2-.6 1.9.6 1.9-1.6 1.2-.6 1.9-2-.1L8 14.2l-1.6-1.3-2 .1-.6-1.9-1.6-1.2.6-1.9-.6-1.9 1.6-1.2.6-1.9 2 .1Z"/><path d="m5.8 8.1 1.5 1.5 3-3"/>"#
 );
 static PLAY: Icon = glyph!("cs-play", r#"<path d="M5.5 3.5v9l7-4.5-7-4.5Z" fill="currentColor"/>"#);
+static PAUSE: Icon = glyph!("cs-pause", r#"<path d="M5.5 3.5v9M10.5 3.5v9" stroke-width="2.4"/>"#);
+static SOUND: Icon = glyph!(
+    "cs-sound",
+    r#"<path d="M2.5 6.5h2l3-2.5v8l-3-2.5h-2Z" fill="currentColor"/><path d="M10 6a3 3 0 0 1 0 4M11.8 4.2a5.5 5.5 0 0 1 0 7.6"/>"#
+);
+static MUTED: Icon = glyph!("cs-muted", r#"<path d="M2.5 6.5h2l3-2.5v8l-3-2.5h-2Z" fill="currentColor"/><path d="m10.5 6.5 3 3M13.5 6.5l-3 3"/>"#);
+static FORWARD: Icon = glyph!("cs-forward", r#"<path d="m6 4 4 4-4 4"/>"#);
+static EXPAND: Icon = glyph!("cs-expand", r#"<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/>"#);
+static SHRINK: Icon = glyph!("cs-shrink", r#"<path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5l4-4M6.5 9.5l-4 4"/>"#);
 static UP: Icon = glyph!("cs-up", r#"<path d="m4 10 4-4 4 4"/>"#);
 static DOWN: Icon = glyph!("cs-down", r#"<path d="m4 6 4 4 4-4"/>"#);
 static CLEAR: Icon = glyph!("cs-clear", r#"<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>"#);
@@ -1524,13 +1533,8 @@ fn overlay(s: &State, lead: f32, width: Option<f32>, l: &Look) -> Vec<El> {
     let Some((link, full)) = previewed(s) else {
         return Vec::new();
     };
-    if let Some((_, player)) = &s.x_video
-        && !full
-    {
-        player.pause();
-    }
     if full {
-        return std::iter::once(reader::opened(s, link, lead, width, l)).chain(s.lightbox.as_ref().map(reader::lightbox)).collect();
+        return vec![reader::opened(s, link, lead, width, l)];
     }
     let id = link.id.clone();
     let radius = kit(l.dark).radius.lg;
@@ -1677,8 +1681,11 @@ pub fn view(s: &State, account: &Account, cx: &mut Cx<State>) -> El {
     let lead = shell.toolbar_lead();
     let width = cx.layout_with("opened", |r| r[2]);
     let shell = shell.main_overlay(overlay(s, lead, width, &l)).build(kit(dark));
+    let window = cx.layout_with("window", |r| [r[2], r[3]]).unwrap_or([1200.0, 800.0]);
+    let bar = cx.layout_with("opened-bar", |r| r).unwrap_or([0.0, 0.0, window[0], TOOLBAR_HEIGHT]);
+    let viewer = reader::viewer(s, window, bar, lead);
     let palette = palette::layers(s, &l);
-    el().key("window").w_full().h_full().child(shell).children(display_panel(s, &l)).children(palette).children(update_dialog(s, &l))
+    el().key("window").w_full().h_full().child(shell).children(display_panel(s, &l)).children(viewer).children(palette).children(update_dialog(s, &l))
 }
 
 /// How long the pointer rests on the window's left edge before the closed sidebar peeks, so
@@ -1782,15 +1789,6 @@ fn on_display_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 /// While a link is shown: ↵ opens the preview all the way, ⌘↵ opens the link in the browser,
 /// ← and → step to the links beside it and Esc closes it. The digits stay out of the zoom.
 fn on_preview_key(s: &mut State, e: &KeyEvent) -> bool {
-    if let Some(lb) = s.lightbox.as_mut() {
-        match e.key {
-            Key::Escape => s.lightbox = None,
-            Key::Left => lb.at = lb.at.saturating_sub(1),
-            Key::Right => lb.at = (lb.at + 1).min(lb.pictures.len().saturating_sub(1)),
-            _ => return false,
-        }
-        return true;
-    }
     let Some((link, full)) = previewed(s) else { return false };
     let step = |by: isize| {
         let list = shown(s);
@@ -1845,6 +1843,13 @@ fn arrow_into_grid(s: &State, e: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if !matches!(s.phase, Phase::SignedIn(_)) {
         return false;
+    }
+    if reader::media_key(s, e) {
+        return true;
+    }
+    if s.x_theatre && e.key == Key::Escape {
+        reader::leave_screen(s);
+        return true;
     }
     if let Some(place) = shortcut(e) {
         nav::go(s, place, tx);
