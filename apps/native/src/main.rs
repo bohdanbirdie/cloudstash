@@ -18,6 +18,7 @@ mod log;
 mod login_item;
 mod menu_bar;
 mod nav;
+mod reader;
 mod search;
 mod settings;
 mod shell;
@@ -116,6 +117,14 @@ pub(crate) struct State {
     zoomed_from: Option<shell::Zoom>,
     /// The link shown over the library, as a preview or all the way.
     preview: Option<shell::Preview>,
+    /// The X post video playing in the opened link, by its address.
+    x_video: Option<(String, rune::Player)>,
+    /// The X post's pictures, shown big over the opened link.
+    lightbox: Option<shell::Lightbox>,
+    /// Whether the opened link's details column is put away.
+    hide_details: bool,
+    /// Cloudstash Dev's worst-case data on the opened link (`shell::reader::worst`); 0 is the real link.
+    fixture: usize,
     /// Whether ⌘ is held alone, and since when, for the sidebar's shortcut hints.
     hints: shell::Hints,
     /// The command palette, while it's open.
@@ -994,6 +1003,10 @@ fn main() {
                 move || ui.update(|s, _| s.intro = false)
             });
             fps::on_relayout({
+                let ui = ui.clone();
+                move || ui.update(|_, _| {})
+            });
+            reader::on_ready({
                 let ui = ui.clone();
                 move || ui.update(|_, _| {})
             });

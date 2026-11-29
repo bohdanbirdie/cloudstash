@@ -51,6 +51,31 @@ lifecycle.
 Duplicate URL saves within one workspace resolve to the existing link rather
 than creating parallel visible entries.
 
+## Opened Link (Mac app)
+
+A link opened all the way is a reader page: it shows the original, to skim,
+read and copy without leaving the app, with one way on to the browser.
+Rationale:
+[decision 0005](./.decisions/0005-open-links-as-a-reader-page-fed-by-adapters.md).
+
+- The page is one centred reading column that holds only the original: a first
+  line saying where it is from, then what the link reads as.
+- What the library holds about the link sits in a details column beside the
+  page, set apart by space with no line: its tags, when it was saved and its
+  source as named rows, then its summary. The toolbar puts the column away,
+  the app remembers that, and the column gives way when the window is too
+  narrow for both.
+- An adapter decides what a link reads as. An X post reads as the post: its
+  author, text, media, link preview and quoted post, with no counts. Its
+  pictures open in a viewer and its videos play in place. Every other link
+  shows its title, picture and description with an "Open in browser" button.
+- Adapters read the original when a link is first opened in a run and keep it
+  in memory. Nothing they read is saved or synced.
+- Changing the open link swaps the page at once, with no motion. The toolbar's
+  "‹ Library state" goes back to the list.
+- The link's quick preview over the grid is unchanged: the picture, the title
+  and the summary.
+
 ## Search and Organization
 
 Search executes against local SQLite and requires every query word to match at
