@@ -9,8 +9,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rune::{
-    Color, Cursor, Cx, El, GrowthSpec, Icon, Key, KeyEvent, Live, LoopSpec, Mods, ScrollFade, ScrollSpec, Shadow, Side, Spring, SpringPair,
-    SurfaceFit, TextStyle, Transition, Tx, Vec2, col, el, icon, oklch, oklcha, row, text,
+    Color, Cursor, Curve, Cx, Easing, El, GrowthSpec, Icon, Key, KeyEvent, Live, LoopSpec, Mods, ScrollFade, ScrollSpec, Shadow, Side, Span, Spring,
+    SpringPair, TextStyle, Transition, Tx, Vec2, col, el, icon, oklch, oklcha, rich, row, text,
 };
 use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 
@@ -19,13 +19,21 @@ use crate::fps;
 use crate::icons::LOADER_CIRCLE;
 use crate::images::{self, Lane, Request};
 use crate::nav::{self, Place};
+use crate::search::{Evidence, Hit};
+use crate::shimmer::shimmer;
+use crate::tooltip::{Tip, WithTip};
 use crate::update::{self, Update};
 
+mod empty;
+mod find;
 mod palette;
+mod picture;
+mod reader;
 use crate::livestore::library::{LinkItem, Tab};
-use crate::shell_kit::{PaneState, SidebarPeek, SidebarToggle, SplitView, TOOLBAR_HEIGHT, Toolbar, is_sidebar_toggle};
+use crate::shell_kit::{PaneState, SidebarPeek, SidebarToggle, SplitView, TOOLBAR_HEIGHT, Toolbar, is_sidebar_toggle, pressed};
 use crate::{Phase, State, Sync};
 pub use palette::{Palette, toggle as toggle_palette};
+pub use reader::{Lightbox, Picture, PictureZoom, ScreenLink, WORST_VIDEO, poll_video, screen_link, screen_window};
 
 const SIDEBAR_W: f32 = 248.0;
 const SIDEBAR_MIN: f32 = 200.0;
@@ -62,15 +70,6 @@ impl Zoom {
         }
     }
 
-    fn glyph(self) -> &'static Icon {
-        match self {
-            Zoom::Pictures => &PICTURES,
-            Zoom::Titles => &GRID,
-            Zoom::Summaries => &SUMMARIES,
-            Zoom::Feed => &FEED,
-        }
-    }
-
     /// The narrowest a card gets, or None for a single column.
     fn card_min(self) -> Option<f32> {
         match self {
@@ -87,7 +86,23 @@ impl Zoom {
             Zoom::Pictures => 125.0,
             Zoom::Titles => 260.0,
             Zoom::Summaries => 340.0,
-            Zoom::Feed => 600.0,
+            Zoom::Feed => 530.0,
+        }
+    }
+
+    /// The shape of a card's picture: the cards' 16:11, or the preview's 16:9 in Feed, whose one
+    /// wide column shows a link much as the preview does.
+    fn picture_aspect(self) -> f32 {
+        if self == Zoom::Feed { 16.0 / 9.0 } else { 16.0 / 11.0 }
+    }
+
+    /// How wide the site's mark is on a card without a picture: it grows with the card.
+    fn mark(self) -> f32 {
+        match self {
+            Zoom::Pictures => 20.0,
+            Zoom::Titles => 24.0,
+            Zoom::Summaries => 28.0,
+            Zoom::Feed => 32.0,
         }
     }
 
@@ -114,6 +129,7 @@ pub fn preview(s: &mut State, id: &str, full: bool) {
         grown().set(GROWN_FROM);
     }
     s.preview = Some(Preview { id: id.to_owned(), full });
+    s.lightbox = None;
 }
 
 /// How large the opened page draws. It mounts at the preview's size and springs to full with the
@@ -123,6 +139,18 @@ fn grown() -> &'static Live<f32> {
     GROWN.get_or_init(|| Live::new(1.0))
 }
 const GROWN_FROM: f32 = 0.9;
+
+/// Opens the link that many places from the open one, in the page's order, in its place.
+fn step_page(s: &mut State, tx: &mut Tx, by: isize) {
+    let Some((link, true)) = previewed(s) else { return };
+    tx.instant();
+    let list = shown(s);
+    let Some(at) = list.iter().position(|x| x.id == link.id).and_then(|at| usize::try_from(at as isize + by).ok()) else { return };
+    if let Some(next) = list.get(at).map(|x| x.id.clone()) {
+        s.preview = Some(Preview { id: next, full: true });
+        s.lightbox = None;
+    }
+}
 
 fn previewed(s: &State) -> Option<(&LinkItem, bool)> {
     let p = s.preview.as_ref()?;
@@ -180,19 +208,18 @@ static GRID: Icon = glyph!(
     r#"<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/>"#
 );
 static FEED: Icon = glyph!("cs-feed", r#"<rect x="3.5" y="2.5" width="9" height="6" rx="1.2"/><path d="M3.5 11h9M3.5 13.5h6"/>"#);
-static PICTURES: Icon = glyph!(
-    "cs-pictures",
-    r#"<rect x="2.5" y="2.5" width="3" height="3" rx=".8"/><rect x="6.5" y="2.5" width="3" height="3" rx=".8"/><rect x="10.5" y="2.5" width="3" height="3" rx=".8"/><rect x="2.5" y="6.5" width="3" height="3" rx=".8"/><rect x="6.5" y="6.5" width="3" height="3" rx=".8"/><rect x="10.5" y="6.5" width="3" height="3" rx=".8"/><rect x="2.5" y="10.5" width="3" height="3" rx=".8"/><rect x="6.5" y="10.5" width="3" height="3" rx=".8"/><rect x="10.5" y="10.5" width="3" height="3" rx=".8"/>"#
+static SLIDERS: Icon = glyph!(
+    "cs-sliders",
+    r#"<path d="M2.5 4.5h6.5M13 4.5h.5M2.5 11.5h.5M7 11.5h6.5"/><circle cx="11" cy="4.5" r="1.6"/><circle cx="5" cy="11.5" r="1.6"/>"#
 );
-static SUMMARIES: Icon = glyph!(
-    "cs-summaries",
-    r#"<rect x="2.5" y="2.5" width="4.5" height="4" rx="1"/><rect x="9" y="2.5" width="4.5" height="4" rx="1"/><path d="M2.5 9.5h4.5M2.5 12h3M9 9.5h4.5M9 12h3"/>"#
-);
+static SORT: Icon = glyph!("cs-sort", r#"<path d="M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5"/>"#);
+static FILTER: Icon = glyph!("cs-filter", r#"<path d="M2.5 4h11M4.5 8h7M6.5 12h3"/>"#);
+static CARD_FIELDS: Icon = glyph!("cs-card-fields", r#"<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M5 6.5h6M5 9.5h4"/>"#);
 static BACK: Icon = glyph!("cs-back", r#"<path d="m10 4-4 4 4 4"/>"#);
-static TAG: Icon = glyph!("cs-tag", r#"<path d="M2.5 8.2V3.5a1 1 0 0 1 1-1h4.7l5.3 5.3-5.7 5.7-5.3-5.3Z"/><circle cx="5.5" cy="5.5" r=".8"/>"#);
-static TRASH: Icon = glyph!("cs-trash", r#"<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>"#);
 static BROWSER: Icon =
     glyph!("cs-browser", r#"<path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5"/><path d="M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/>"#);
+/// The opened link's details column, in its toolbar.
+static DETAILS: Icon = glyph!("cs-details", r#"<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M10 3v10"/>"#);
 static SIGN_OUT: Icon = glyph!("cs-sign-out", r#"<path d="M6 13.5H3.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1H6"/><path d="m10 11 3-3-3-3M13 8H6"/>"#);
 static RESET: Icon = glyph!("cs-reset", r#"<path d="M3 8a5 5 0 1 0 1.5-3.5"/><path d="M3 2.5v3h3"/>"#);
 static RETURN: Icon = glyph!("cs-return", r#"<path d="M12.5 3.5v4a2 2 0 0 1-2 2h-7"/><path d="m6 6.5-3 3 3 3"/>"#);
@@ -201,6 +228,23 @@ static SETTINGS: Icon = glyph!(
     r#"<g transform="scale(0.6667)" stroke-width="2.1"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g>"#
 );
 static SEARCH: Icon = glyph!("cs-search", r#"<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>"#);
+static VERIFIED: Icon = glyph!(
+    "cs-verified",
+    r#"<path d="M8 1.8 9.6 3.1l2 -.1.6 1.9 1.6 1.2-.6 1.9.6 1.9-1.6 1.2-.6 1.9-2-.1L8 14.2l-1.6-1.3-2 .1-.6-1.9-1.6-1.2.6-1.9-.6-1.9 1.6-1.2.6-1.9 2 .1Z"/><path d="m5.8 8.1 1.5 1.5 3-3"/>"#
+);
+static PLAY: Icon = glyph!("cs-play", r#"<path d="M5.5 3.5v9l7-4.5-7-4.5Z" fill="currentColor"/>"#);
+static PAUSE: Icon = glyph!("cs-pause", r#"<path d="M5.5 3.5v9M10.5 3.5v9" stroke-width="2.4"/>"#);
+static SOUND: Icon = glyph!(
+    "cs-sound",
+    r#"<path d="M2.5 6.5h2l3-2.5v8l-3-2.5h-2Z" fill="currentColor"/><path d="M10 6a3 3 0 0 1 0 4M11.8 4.2a5.5 5.5 0 0 1 0 7.6"/>"#
+);
+static MUTED: Icon = glyph!("cs-muted", r#"<path d="M2.5 6.5h2l3-2.5v8l-3-2.5h-2Z" fill="currentColor"/><path d="m10.5 6.5 3 3M13.5 6.5l-3 3"/>"#);
+static FORWARD: Icon = glyph!("cs-forward", r#"<path d="m6 4 4 4-4 4"/>"#);
+static EXPAND: Icon = glyph!("cs-expand", r#"<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/>"#);
+static SHRINK: Icon = glyph!("cs-shrink", r#"<path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5l4-4M6.5 9.5l-4 4"/>"#);
+static UP: Icon = glyph!("cs-up", r#"<path d="m4 10 4-4 4 4"/>"#);
+static DOWN: Icon = glyph!("cs-down", r#"<path d="m4 6 4 4 4-4"/>"#);
+static CLEAR: Icon = glyph!("cs-clear", r#"<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>"#);
 
 /// The HTML prototype's tokens.
 struct Look {
@@ -217,13 +261,19 @@ struct Look {
     accent: Color,
     /// A filled main button, under a white label.
     primary: Color,
+    /// The keyboard focus ring.
+    focus: Color,
     warning: Color,
     /// Dims the window behind the peeking sidebar.
     scrim: Color,
     /// Behind a card's picture while it loads, and behind a card without one.
     tile: Color,
+    /// The soft square behind a site's mark, where a picture would be (`picture::fill`).
+    mark: Color,
     /// The hairline inside a card's picture.
     ring: Color,
+    /// Under a small raised card.
+    shadow: Color,
     dark: bool,
 }
 
@@ -242,9 +292,12 @@ fn look(dark: bool) -> Look {
             line2: oklcha(1.0, 0.0, 0.0, 0.1),
             accent: t.accent_text,
             primary: t.primary,
+            focus: t.focus,
             warning: t.warning,
+            shadow: t.shadow,
             scrim: oklcha(0.0, 0.0, 0.0, 0.3),
             tile: oklch(0.235, 0.0, 0.0),
+            mark: t.mark,
             ring: oklcha(1.0, 0.0, 0.0, 0.08),
             dark: true,
         }
@@ -261,9 +314,12 @@ fn look(dark: bool) -> Look {
             line2: oklcha(0.0, 0.0, 0.0, 0.1),
             accent: t.accent_text,
             primary: t.primary,
+            focus: t.focus,
             warning: t.warning,
+            shadow: t.shadow,
             scrim: oklcha(0.0, 0.0, 0.0, 0.06),
             tile: oklch(0.965, 0.0, 0.0),
+            mark: t.mark,
             ring: oklcha(0.0, 0.0, 0.0, 0.08),
             dark: false,
         }
@@ -303,37 +359,6 @@ fn count(n: usize, l: &Look) -> El {
     text(n.to_string()).font(font(12.0, 400.0).features("'tnum' 1")).color(l.fg3)
 }
 
-fn elevated(e: El, l: &Look) -> El {
-    let ring = if l.dark { oklcha(1.0, 0.0, 0.0, 0.07) } else { oklcha(0.0, 0.0, 0.0, 0.06) };
-    let e = e.box_shadow(Shadow { spread: 1.0, color: ring, ..Shadow::default() });
-    if l.dark {
-        return e;
-    }
-    e.box_shadow(Shadow { y: 1.0, blur: 2.0, color: oklcha(0.0, 0.0, 0.0, 0.04), ..Shadow::default() }).box_shadow(Shadow {
-        y: 4.0,
-        blur: 12.0,
-        color: oklcha(0.0, 0.0, 0.0, 0.04),
-        ..Shadow::default()
-    })
-}
-
-type Press = Box<dyn Fn(&mut State, &mut Tx)>;
-
-/// A segmented control: the selected segment is a raised chip.
-fn segment(key: &str, items: Vec<(El, bool, Press)>, l: &Look) -> El {
-    items.into_iter().fold(row().key(key.to_owned()).role("tablist").padding(2.0).gap(2.0).radius(8.0).fill(l.hover), |seg, (child, on, press)| {
-        let b = row()
-            .h(26.0)
-            .center()
-            .radius(6.0)
-            .cursor(Cursor::Pointer)
-            .role("tab")
-            .child(child)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| press(s, tx));
-        seg.child(if on { elevated(b.fill(l.panel), l) } else { b })
-    })
-}
-
 fn swatch(space: &Space, size: f32, l: &Look) -> El {
     let mark = el().size(size, size).radius(size * 0.3);
     let color = crate::theme::space(l.dark, space.hue);
@@ -343,6 +368,13 @@ fn swatch(space: &Space, size: f32, l: &Look) -> El {
 /// A shortcut's keycap, on `surface`.
 fn kbd(label: &str, surface: Color, l: &Look) -> El {
     row().h(18.0).px(5.0).center().radius(4.0).border(1.0, solid(l.line2, surface)).child(text(label).font(font(11.0, 400.0)).color(l.fg3))
+}
+
+/// The keyboard focus ring, for a control inside an arrow-key group (a list's, a grid's, a
+/// menu's), which draws none by default.
+fn ring(e: El, l: &Look) -> El {
+    let (width, gap) = crate::theme::FOCUS_RING;
+    e.focus_ring(width, gap, l.focus)
 }
 
 /// A sidebar row: the selected one is filled, the others light up under the pointer.
@@ -361,7 +393,9 @@ fn nav_row(key: String, label: &str, on: bool, lead: El, tail: El, l: &Look) -> 
         .cursor(Cursor::Pointer)
         .child(lead)
         .child(text(label).font(font(13.5, 400.0)).color(if on { l.fg } else { l.fg2 }).truncate().grow(1.0))
-        .child(tail);
+        .child(tail)
+        .focus_selected(on);
+    let r = ring(r, l);
     if on { r.fill(l.active) } else { r.hover(l.hover) }
 }
 
@@ -383,14 +417,17 @@ fn sidebar(s: &State, account: &Account, l: &Look) -> El {
         .child(text("Search").font(font(13.5, 400.0)).color(l.fg2).grow(1.0))
         .children((s.hints == Hints::Shown).then(|| kbd("⌘K", l.side, l)))
         .on_press(palette::toggle);
-    let mut list = col().key("nav").w_full().gap(1.0).child(search).child(el().h(6.0));
+    let search = ring(search, l);
+    let mut states = col().key("nav-states").role("list").label("Library").focus_group().w_full().gap(1.0);
     for (i, (tab, label, glyph)) in STATES.into_iter().enumerate() {
         let on = s.place == Place::Tab(tab);
         let lead = icon(glyph, 16.0).color(if on { l.fg } else { l.fg2 });
         let tail = if s.hints == Hints::Shown { kbd(&format!("⌘{}", i + 1), l.side, l) } else { count(tab.links(&s.links).len(), l) };
-        list = list.child(nav_row(format!("nav-{label}"), label, on, lead, tail, l).on_press(move |s: &mut State| nav::go(s, Place::Tab(tab))));
+        states = states.child(
+            nav_row(format!("nav-{label}"), label, on, lead, tail, l).on_press_tx(move |s: &mut State, tx: &mut Tx| nav::go(s, Place::Tab(tab), tx)),
+        );
     }
-    list = list.child(text("Spaces").font(font(12.0, 400.0)).color(l.fg3).px(8.0).pt(16.0).pb(4.0));
+    let mut spaces = col().key("nav-spaces").role("list").label("Spaces").focus_group().w_full().gap(1.0);
     for space in &SPACES {
         let lead = row().size(16.0, 16.0).center().child(swatch(space, 10.0, l));
         let tail = if space.draft {
@@ -406,8 +443,17 @@ fn sidebar(s: &State, account: &Account, l: &Look) -> El {
         };
         let (id, on) = (space.id, s.place == Place::Space(space.id));
         let row = nav_row(format!("space-{id}"), space.name, on, lead, tail, l);
-        list = list.child(row.on_press(move |s: &mut State| nav::go(s, Place::Space(id))));
+        spaces = spaces.child(row.on_press_tx(move |s: &mut State, tx: &mut Tx| nav::go(s, Place::Space(id), tx)));
     }
+    let list = col()
+        .key("nav")
+        .w_full()
+        .gap(1.0)
+        .child(search)
+        .child(el().h(6.0))
+        .child(states)
+        .child(text("Spaces").font(font(12.0, 400.0)).color(l.fg3).px(8.0).pt(16.0).pb(4.0))
+        .child(spaces);
     let name = account.name.as_deref().and_then(|n| n.split_whitespace().next()).unwrap_or(&account.email);
     let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
     let user = row()
@@ -427,11 +473,15 @@ fn sidebar(s: &State, account: &Account, l: &Look) -> El {
         .child(text(name.to_owned()).font(font(13.0, 500.0)).color(l.fg).truncate().grow(1.0).min_w(0.0))
         .on_press_tx(|s: &mut State, tx: &mut Tx| show_account_menu(s, true, tx));
     let user = if s.account_menu { user.fill(l.active) } else { user.hover(l.hover) };
-    let mut sidebar = col().key("sidebar").w_full().h_full().pb(12.0).child(list).child(el().grow(1.0).w_full().window_drag());
+    let mut sidebar =
+        col().key("sidebar").role("navigation").label("Sidebar").w_full().h_full().pb(8.0).child(list).child(el().grow(1.0).w_full().window_drag());
     if s.update.in_sidebar() {
         sidebar = sidebar.child(update_row(s.update, l));
     }
-    sidebar.child(fps::meter::<State>(l.fg3, l.line2)).child(user)
+    if crate::flavor::DEV {
+        sidebar = sidebar.child(fps::meter::<State>(l.fg3, l.line2, l.hover, l.active));
+    }
+    sidebar.child(user)
 }
 
 /// Opens or closes the account's menu. A peeking sidebar stays while it's open, whatever the
@@ -466,7 +516,7 @@ fn account_menu(s: &State, l: &Look) -> Option<El> {
             .gap(8.0)
             .center_y()
             .radius(8.0)
-            .hover(l.hover)
+            .focus_highlight(l.hover)
             .cursor(Cursor::Pointer)
             .child(icon(glyph, 15.0).color(l.fg2))
             .child(text(label.to_owned()).font(font(13.0, 400.0)).color(l.fg).grow(1.0))
@@ -481,6 +531,7 @@ fn account_menu(s: &State, l: &Look) -> Option<El> {
         .key("account-menu")
         .role("menu")
         .label("Account")
+        .focus_group()
         .min_w(200.0)
         .padding(4.0)
         .gap(1.0)
@@ -600,35 +651,12 @@ fn update_dialog(s: &State, l: &Look) -> Vec<El> {
     ]
 }
 
-/// The toolbar while a link is open all the way: the way back in the title's place, so it moves
-/// as the title does when the sidebar opens or closes, and where the link sits in the list.
-fn opened_bar(s: &State, link: &LinkItem, lead: f32, l: &Look) -> El {
-    let list = shown(s);
-    let at = list.iter().position(|x| x.id == link.id).map_or(0, |i| i + 1);
-    let place = match s.place {
+/// A page's name, as the sidebar shows it.
+fn place_name(place: Place) -> &'static str {
+    match place {
         Place::Tab(tab) => STATES.iter().find(|(t, ..)| *t == tab).map_or("Back", |(_, name, _)| name),
         Place::Space(id) => SPACES.iter().find(|space| space.id == id).map_or("Back", |space| space.name),
-    };
-    let back = row()
-        .key("preview-back")
-        .role("button")
-        .label(format!("Back to {place}"))
-        .focusable(true)
-        .h(CRUMB_H)
-        .pl(4.0)
-        .pr(8.0)
-        .gap(4.0)
-        .center_y()
-        .radius(8.0)
-        .hover(l.hover)
-        .press_scale(0.96)
-        .cursor(Cursor::Pointer)
-        .help("Back  Esc")
-        .child(icon(&BACK, 14.0).color(l.fg2))
-        .child(text(place).font(font(13.5, 500.0)).color(l.fg))
-        .on_press(|s: &mut State| s.preview = None);
-    let count = text(format!("{at} of {}", list.len())).key("preview-count").font(font(12.5, 400.0).features("'tnum' 1")).color(l.fg3);
-    row().key("opened-bar").w_full().h(TOOLBAR_HEIGHT).pl(lead).pr(16.0).center_y().window_drag().child(back).child(el().grow(1.0)).child(count)
+    }
 }
 
 fn toolbar(s: &State, l: &Look) -> Toolbar {
@@ -651,29 +679,203 @@ fn toolbar(s: &State, l: &Look) -> Toolbar {
         }
     };
     let sync = match &s.sync {
+        Sync::Online if s.filling => {
+            Some(shimmer("sync", "Syncing", font(12.0, 500.0), 64.0, true, l.fg3, l.fg).mr(8.0).transition(Transition::blur(4.0)))
+        }
         Sync::Online => None,
-        Sync::Connecting => Some("Connecting…".to_owned()),
-        Sync::Offline => Some("Offline".to_owned()),
-        Sync::Failed(e) => Some(e.clone()),
+        Sync::Connecting => Some(sync_note("Connecting…".to_owned(), l)),
+        Sync::Offline => Some(sync_note("Offline".to_owned(), l)),
+        Sync::Failed(e) => Some(sync_note(e.clone(), l)),
     };
-    let zooms = Zoom::ALL
-        .into_iter()
-        .enumerate()
-        .map(|(i, zoom)| {
-            let on = s.zoom == zoom;
-            let glyph = row().w(30.0).center().help(format!("{}  {}", zoom.label(), i + 1)).child(icon(zoom.glyph(), 15.0).color(if on {
-                l.fg
-            } else {
-                l.fg3
-            }));
-            (glyph, on, Box::new(move |s: &mut State, tx: &mut Tx| zoom_to(s, zoom, tx)) as Press)
-        })
-        .collect();
+    let ink = if s.display { l.fg } else { l.fg2 };
+    let display = row()
+        .key("display")
+        .role("button")
+        .label("Display")
+        .focusable(true)
+        .h(28.0)
+        .pl(8.0)
+        .pr(10.0)
+        .gap(6.0)
+        .center_y()
+        .radius(7.0)
+        .cursor(Cursor::Pointer)
+        .press_scale(0.96)
+        .child(icon(&SLIDERS, 14.0).color(ink))
+        .child(text("Display").font(font(12.5, 400.0)).color(ink))
+        .on_press_tx(|s: &mut State, tx: &mut Tx| show_display(s, !s.display, tx));
     let mut toolbar = Toolbar::new().leading(title);
     if let Some(sync) = sync {
-        toolbar = toolbar.trailing(text(sync).key("sync").font(font(12.0, 400.0)).color(l.fg3).truncate().mr(8.0));
+        toolbar = toolbar.trailing(sync);
     }
-    toolbar.trailing(segment("zoom", zooms, l))
+    if let Some(field) = find::field(s, place_name(s.place), l) {
+        toolbar = toolbar.trailing(field);
+    }
+    toolbar.trailing(if s.display { display.fill(l.active) } else { display.hover(l.hover) })
+}
+
+fn show_display(s: &mut State, open: bool, tx: &mut Tx) {
+    tx.animated();
+    s.display = open;
+}
+
+/// How the Display panel's highlight slides to the picked layout: a strong ease-in-out, as
+/// something moving on screen should (Emil Kowalski's `--ease-in-out`).
+const SLIDE: Easing = Easing::cubic(0.77, 0.0, 0.175, 1.0);
+
+/// The Display panel under its toolbar button, Linear's: the layouts as tiles, then the sort and
+/// filter options still to come, dimmed and inert. Groups are set apart by space, not lines, and
+/// its corners are concentric with the tiles' (8 + the 6-point padding). It stays open while a
+/// layout is picked, so the grid can be compared behind it; a press outside, Esc or ⇧V closes it.
+/// It grows from its top-trailing corner, under the button.
+fn display_panel(s: &State, l: &Look) -> Option<El> {
+    if !s.display {
+        return None;
+    }
+    let at = Zoom::ALL.iter().position(|z| *z == s.zoom).unwrap_or(1);
+    let highlight = el()
+        .key(format!("display-on-{at}"))
+        .grid_cell(at)
+        .w_full()
+        .h_full()
+        .radius(8.0)
+        .fill(l.hover)
+        .box_shadow(Shadow { spread: 1.0, color: l.line, ..Shadow::default() })
+        .matched("display-on")
+        .matched_motion(Curve::tween(0.25, SLIDE));
+    let tiles = row().key("display-layouts").role("toolbar").label("Layout").focus_group().w_full().equal_columns(4).gap(2.0).child(highlight);
+    let tiles = Zoom::ALL.into_iter().enumerate().fold(tiles, |tiles, (i, zoom)| {
+        let on = zoom == s.zoom;
+        let ink = if on { l.fg } else { l.fg2 };
+        let tile = col()
+            .key(format!("display-{}", zoom.label()))
+            .grid_cell(i)
+            .role("button")
+            .label(zoom.label())
+            .checked(on)
+            .focusable(true)
+            .focus_selected(on)
+            .press_on_return()
+            .w_full()
+            .pt(12.0)
+            .pb(9.0)
+            .gap(7.0)
+            .center()
+            .radius(8.0)
+            .cursor(Cursor::Pointer)
+            .press_scale(0.96)
+            .child(layout_preview(zoom, on, l))
+            .child(text(zoom.label()).font(font(12.0, if on { 500.0 } else { 400.0 })).color(ink))
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| zoom_to(s, zoom, tx));
+        tiles.child(if on { tile } else { tile.hover(Color { a: l.hover.a * 0.6, ..l.hover }) })
+    });
+    let heading = |title: &str, note: Option<&str>| {
+        row()
+            .w_full()
+            .px(8.0)
+            .pt(6.0)
+            .pb(7.0)
+            .gap(6.0)
+            .child(text(title.to_owned()).font(font(11.5, 400.0)).color(l.fg3))
+            .children(note.map(|n| text(n.to_owned()).font(font(10.5, 400.0)).color(l.fg3.alpha(0.7))))
+    };
+    let later = |glyph: &'static Icon, label: &str, value: &str| {
+        row()
+            .w_full()
+            .h(30.0)
+            .px(8.0)
+            .gap(10.0)
+            .center_y()
+            .child(icon(glyph, 15.0).color(l.fg3))
+            .child(text(label.to_owned()).font(font(12.5, 400.0)).color(l.fg3).grow(1.0))
+            .child(text(value.to_owned()).font(font(12.5, 400.0)).color(l.fg3.alpha(0.7)))
+            .child(icon(&CHEVRON, 12.0).color(l.fg3.alpha(0.7)))
+    };
+    let panel = col()
+        .key("display-panel")
+        .role("dialog")
+        .label("Display")
+        .w(348.0)
+        .padding(6.0)
+        .radius(14.0)
+        .fill(l.panel)
+        .child(tiles)
+        .child(el().h(12.0))
+        .child(heading("Sort and filter", Some("Coming soon")))
+        .child(later(&SORT, "Sort", "Newest first"))
+        .child(later(&FILTER, "Filter", "None"))
+        .child(later(&CARD_FIELDS, "Show on cards", "Picture, title, site"));
+    let origin = Vec2::new(1.0, 0.0);
+    Some(
+        palette::lifted(panel, l)
+            .anchored("display", Side::Bottom, rune::Align::End, 6.0)
+            .transition(Transition::asymmetric(Transition::scale_anchor(0.96, origin), Transition::scale_anchor(0.98, origin)))
+            .modal_tx(true, |s: &mut State, tx: &mut Tx| show_display(s, false, tx))
+            .raise(),
+    )
+}
+
+/// A layout in miniature, for its tile in the Display panel: one frame for all four so they read
+/// as a set, and inside it the whole layout, centred and never cut off: pictures at the cards'
+/// 16:11, more columns the smaller the zoom, then the title (strong lines), the summary (faint
+/// lines) and the site row (a favicon dot and a faint line). Flat, in the text's ink, darker for
+/// the chosen layout.
+fn layout_preview(zoom: Zoom, on: bool, l: &Look) -> El {
+    const W: f32 = 50.0;
+    const H: f32 = 36.0;
+    const INNER: f32 = 42.0;
+    const ASPECT: f32 = 11.0 / 16.0;
+    const LINE: f32 = 1.5;
+    let ink = if on { l.fg } else { l.fg2 };
+    let picture = |x: f32, y: f32, w: f32| el().absolute(x, y).size(w, w * ASPECT).radius(1.5).fill(ink.alpha(0.4));
+    let line =
+        |x: f32, y: f32, w: f32, strong: bool| el().absolute(x, y).size(w, LINE).radius(LINE / 2.0).fill(ink.alpha(if strong { 0.6 } else { 0.25 }));
+    let site =
+        |x: f32, y: f32, w: f32| [el().absolute(x, y).size(3.0, 3.0).radius(1.5).fill(ink.alpha(0.4)), line(x + 4.5, y + 0.75, w - 4.5, false)];
+    let width = |n: usize, gap: f32| (INNER - gap * (n - 1) as f32) / n as f32;
+    let mut parts = Vec::new();
+    let height = match zoom {
+        Zoom::Pictures => {
+            let (w, gap) = (width(4, 2.0), 2.0);
+            for i in 0..12 {
+                parts.push(picture((i % 4) as f32 * (w + gap), (i / 4) as f32 * (w * ASPECT + gap), w));
+            }
+            3.0 * w * ASPECT + 2.0 * gap
+        }
+        Zoom::Titles => {
+            let (w, gap) = (width(3, 2.5), 2.5);
+            let top = w * ASPECT + 2.5;
+            for i in 0..3 {
+                let x = i as f32 * (w + gap);
+                parts.extend([picture(x, 0.0, w), line(x, top, w, true), line(x, top + 3.0, w * 0.65, true)]);
+                parts.extend(site(x, top + 7.0, w * 0.8));
+            }
+            top + 10.0
+        }
+        Zoom::Summaries => {
+            let (w, gap) = (width(2, 3.0), 3.0);
+            let top = w * ASPECT + 2.5;
+            for i in 0..2 {
+                let x = i as f32 * (w + gap);
+                parts.extend([picture(x, 0.0, w), line(x, top, w * 0.85, true), line(x, top + 3.0, w, false), line(x, top + 6.0, w * 0.6, false)]);
+                parts.extend(site(x, top + 9.0, w * 0.55));
+            }
+            top + 12.0
+        }
+        Zoom::Feed => {
+            let (w, x) = (24.0, (INNER - 24.0) / 2.0);
+            let top = w * ASPECT + 2.5;
+            parts.extend([picture(x, 0.0, w), line(x, top, w, true), line(x, top + 3.0, w * 0.5, true)]);
+            parts.extend(site(x, top + 7.0, w * 0.6));
+            top + 10.0
+        }
+    };
+    let content = el().absolute((W - INNER) / 2.0, (H - height) / 2.0).size(INNER, height).children(parts);
+    el().size(W, H).radius(5.0).fill(ink.alpha(0.04)).child(content)
+}
+
+fn sync_note(note: String, l: &Look) -> El {
+    text(note).key("sync").font(font(12.0, 400.0)).color(l.fg3).truncate().mr(8.0)
 }
 
 /// A title on one line: an X post's title keeps the post's line breaks.
@@ -681,11 +883,11 @@ fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The links the content panel shows: the chosen state's, or none for a space (spaces have no
-/// links yet).
+/// The links the content panel shows: the chosen state's, narrowed to what the find field's
+/// words match, or none for a space (spaces have no links yet).
 fn shown(s: &State) -> Vec<&LinkItem> {
     match s.place {
-        Place::Tab(tab) => tab.links(&s.links),
+        Place::Tab(tab) => find::narrow(s, tab.links(&s.links)),
         Place::Space(_) => Vec::new(),
     }
 }
@@ -703,11 +905,13 @@ const PAGE_PAD_LEFT: f32 = 16.0;
 const PAGE_PAD_RIGHT: f32 = 28.0;
 /// Above the first row of cards: its pictures start 16 points down.
 const PAGE_PAD_TOP: f32 = 16.0 - CARD_PAD;
+/// Below the last row, so it clears the fade at the bottom.
+const PAGE_PAD_BOTTOM: f32 = 80.0;
 /// A card picture's pixel size: 16:11, sharp at 2× up to 400 pt wide. A favicon's, at 2×.
 /// A card's picture, whole: at most this many pixels a side, at its own shape.
 const PICTURE: (u32, u32) = (800, 420);
 const FAVICON: (u32, u32) = (28, 28);
-pub const IMAGE_SIZES: [(u32, u32); 3] = [PICTURE, FAVICON, WHOLE];
+pub const IMAGE_SIZES: [(u32, u32); 4] = [PICTURE, FAVICON, WHOLE, AVATAR];
 
 /// The pictures a card draws.
 fn card_images(link: &LinkItem) -> impl Iterator<Item = Request> + '_ {
@@ -723,10 +927,10 @@ pub fn wanted_images(links: &[LinkItem]) -> Vec<Request> {
     newest.into_iter().flat_map(card_images).collect()
 }
 
-/// Only the bottom fades, over 20 pt at a strength that follows what's still below and gone at
-/// the end. The top has no fade: a hairline under the toolbar fades in over the first
+/// Only the bottom fades, over 32 pt but mostly in its last few, at a strength that follows
+/// what's still below and gone at the end. The top has no fade: a hairline under the toolbar fades in over the first
 /// `DIVIDER_RAMP` points scrolled.
-const FADE: f32 = 20.0;
+const FADE: f32 = 32.0;
 const DIVIDER_RAMP: f32 = 24.0;
 
 /// The divider's opacity once the grid is scrolled `offset` points.
@@ -776,28 +980,12 @@ fn month_day(days: i64) -> (usize, i64) {
     (month as usize, day)
 }
 
-/// A link's favicon, or its domain's initial when there's none or it can't be loaded.
-fn favicon(link: &LinkItem, size: f32, l: &Look) -> El {
-    match link.favicon.as_deref().map(|url| Request::new(url, FAVICON, Lane::Icon)).filter(|r| !images::failed(r)) {
-        Some(req) => el().size(size, size).radius(4.0).fill(l.tile).pixels_fit(&images::picture(&req), SurfaceFit::Fill),
-        None => {
-            let initial: String = link.domain.chars().take(1).flat_map(char::to_uppercase).collect();
-            row().size(size, size).center().radius(4.0).fill(l.tile).child(text(initial).font(font(size * 0.57, 600.0)).color(l.fg2))
-        }
-    }
-}
-
-/// A link's picture, or its title on a tile when it has none.
-fn picture(link: &LinkItem, radius: f32, l: &Look) -> El {
+/// A link's picture on its card, or the site's mark when it has none or it won't load.
+fn picture(link: &LinkItem, radius: f32, zoom: Zoom, l: &Look) -> El {
     let ring = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius).border(1.0, l.ring);
-    let tile = el().w_full().aspect_ratio(16.0 / 11.0).radius(radius).clip_rounded(radius).fill(l.tile);
-    let tile = match &link.image {
-        Some(url) => tile.pixels_fit(&images::picture(&Request::whole(url, PICTURE)), SurfaceFit::Fill),
-        None => {
-            tile.padding(14.0).child(text(one_line(&link.title)).font(font(13.0, 400.0).lh(18.85)).color(l.fg2).w_full().wrap_anywhere().max_lines(6))
-        }
-    };
-    tile.child(ring)
+    let tile = el().w_full().aspect_ratio(zoom.picture_aspect()).radius(radius).clip_rounded(radius).fill(l.tile);
+    let sizes: &[(u32, u32)] = if zoom == Zoom::Feed { &[PICTURE, WHOLE] } else { &[PICTURE] };
+    picture::fill(tile, link, sizes, zoom.mark(), l).child(ring)
 }
 
 /// What a card says about a link under its title: the summary, else the description.
@@ -806,12 +994,37 @@ fn blurb(link: &LinkItem) -> Option<String> {
 }
 
 /// A link card at `zoom`: its picture, then as much about it as the zoom shows. A click opens
-/// its preview; ⌘-click opens it in the browser.
-fn card(link: &LinkItem, now: i64, zoom: Zoom, l: &Look) -> El {
-    let fly = |what: &str, el: El| el.matched(format!("{what}-{}", link.id)).matched_motion(REFLOW).transition(Transition::opacity());
+/// its preview, or in Feed, which already shows a link as the preview would, the link all the
+/// way; ⌘-click opens it in the browser.
+/// Marks on a found card: a soft plate behind the matched letters, in the text's own ink.
+fn mark_spans(marks: &[std::ops::Range<usize>], shift: usize, l: &Look) -> Vec<Span> {
+    let plate = Color { a: l.active.a * 2.0, ..l.active };
+    marks.iter().map(|r| Span::new(r.start + shift, r.end + shift).bg(plate, 1.0).color(l.fg)).collect()
+}
+
+/// Why a found card is there when its title and site don't say: the field, then the stretch of
+/// it that matched, with the matched words marked. It takes the summary's place, or in Titles,
+/// which shows none, the site's, so a found card is as tall as any other; there it's `tight`
+/// and starts at the matched word, so the match shows in the narrow row.
+fn found_in(e: &Evidence, tight: bool, l: &Look) -> El {
+    let label = e.field.label();
+    let first = e.marks.first().map_or(0, |r| r.start);
+    let from = if tight { e.text[..first].rfind([' ', '/']).map_or(0, |i| i + 1) } else { 0 };
+    let (body, lead) = if from > 0 { (format!("…{}", &e.text[from..]), '…'.len_utf8()) } else { (e.text.clone(), 0) };
+    let at = format!("{label} · ").len();
+    let marks: Vec<_> = e.marks.iter().map(|r| r.start + lead - from..r.end + lead - from).collect();
+    let spans = std::iter::once(Span::new(0, at).color(l.fg3)).chain(mark_spans(&marks, at, l)).collect();
+    rich(format!("{label} · {body}"), spans).color(l.fg2)
+}
+
+fn card(link: &LinkItem, hit: Option<&Hit>, now: i64, zoom: Zoom, from: Option<Zoom>, under: bool, l: &Look) -> El {
+    let fly = |what: &str, el: El| {
+        let el = el.matched(format!("{what}-{}", link.id)).matched_motion(REFLOW).transition(Transition::opacity());
+        if under { el.matched_in_place() } else { el }
+    };
     let picture = fly(
         "picture",
-        picture(link, PICTURE_RADIUS, l).key("picture").live_opacity(crate::sphere::reveal()).on_layout_tx({
+        picture(link, PICTURE_RADIUS, zoom, l).key("picture").live_opacity(crate::sphere::reveal()).on_layout_tx({
             let id = link.id.clone();
             move |_: &mut State, rect, tx| {
                 crate::sphere::card_at(&id, rect);
@@ -819,12 +1032,21 @@ fn card(link: &LinkItem, now: i64, zoom: Zoom, l: &Look) -> El {
             }
         }),
     );
+    let evidence = hit.and_then(|h| h.evidence.as_ref());
+    let site = match hit.filter(|h| !h.domain_marks.is_empty()) {
+        Some(h) => rich(link.domain.clone(), mark_spans(&h.domain_marks, 0, l)),
+        None => text(link.domain.clone()),
+    };
+    let site = match evidence.filter(|_| zoom == Zoom::Titles) {
+        Some(e) => found_in(e, true, l),
+        None => site.color(l.fg3).group_color(l.fg2),
+    };
     let meta = row()
         .w_full()
         .gap(6.0)
         .center_y()
-        .child(favicon(link, 14.0, l))
-        .child(text(link.domain.clone()).font(font(12.0, 400.0)).color(l.fg3).group_color(l.fg2).truncate().grow(1.0).min_w(0.0))
+        .child(picture::site_icon(link, 14.0, l))
+        .child(site.font(font(12.0, 400.0)).truncate().grow(1.0).min_w(0.0))
         .child(text(ago(link.created_at, now)).font(font(12.0, 400.0)).color(l.fg3).group_color(l.fg2));
     let (url, id) = (link.url.clone(), link.id.clone());
     let card = col()
@@ -832,6 +1054,7 @@ fn card(link: &LinkItem, now: i64, zoom: Zoom, l: &Look) -> El {
         .role("link")
         .label(link.title.clone())
         .focusable(true)
+        .focus_ring(crate::theme::FOCUS_RING.0, crate::theme::FOCUS_RING.1, l.focus)
         .min_w(0.0)
         .gap(8.0)
         .padding(CARD_PAD)
@@ -841,7 +1064,7 @@ fn card(link: &LinkItem, now: i64, zoom: Zoom, l: &Look) -> El {
         .cursor(Cursor::Pointer)
         .hover_group()
         .on_hover_change({
-            let (image, id) = (link.image.clone(), link.id.clone());
+            let (image, id) = (link.image.clone().filter(|_| picture::has_picture(link, PICTURE)), link.id.clone());
             move |s: &mut State, inside, tx: &mut Tx| {
                 if inside {
                     s.hovered = Some(id.clone());
@@ -858,19 +1081,51 @@ fn card(link: &LinkItem, now: i64, zoom: Zoom, l: &Look) -> El {
             if tx.mods().cmd {
                 return crate::open_link(&url);
             }
-            preview(s, &id, false);
+            preview(s, &id, zoom == Zoom::Feed);
         });
-    let title =
-        |size: f32, lh: f32, lines: usize| text(link.title.clone()).font(font(size, 500.0).lh(lh)).color(l.fg).wrap_anywhere().max_lines(lines);
-    let blurb = |lines: usize| blurb(link).map(|b| text(b).font(font(13.0, 400.0).lh(19.0)).color(l.fg2).wrap().max_lines(lines));
-    let words =
-        |title: El, lines: usize| fly("words", col().w_full().gap(8.0).child(title).children(blurb(lines).filter(|_| lines > 0)).matched_crop());
-    let meta = fly("meta", meta.matched_crop());
+    let title = |size: f32, lh: f32, lines: usize| {
+        match hit.filter(|h| !h.title_marks.is_empty()) {
+            Some(h) => rich(h.title.clone(), mark_spans(&h.title_marks, 0, l)),
+            None => text(link.title.clone()),
+        }
+        .font(font(size, 500.0).lh(lh))
+        .color(l.fg)
+        .wrap_anywhere()
+        .max_lines(lines)
+    };
+    let crossing = from.is_some_and(|from| (from == Zoom::Feed) != (zoom == Zoom::Feed));
+    let after = match from {
+        Some(Zoom::Pictures) => WORDS_AFTER,
+        _ if crossing => FEED_WORDS_AFTER,
+        _ => 0.0,
+    };
+    let (title_id, blurb_id, meta_id) = if zoom == Zoom::Feed { ("feed-title", "feed-blurb", "feed-meta") } else { ("title", "blurb", "meta") };
+    let blurb = |lines: usize| {
+        let body = match evidence {
+            Some(e) => Some(found_in(e, false, l)),
+            None => blurb(link).map(|b| text(b).color(l.fg2)),
+        };
+        body.map(|b| fly(blurb_id, b.font(font(13.0, 400.0).lh(19.0)).wrap().max_lines(lines).matched_crop().enter_delay(after)))
+    };
+    let words = |title: El, lines: usize| {
+        let title = fly(title_id, title.matched_crop().enter_delay(after));
+        if lines > 0 {
+            return col().w_full().gap(8.0).child(title).children(blurb(lines));
+        }
+        let hidden = blurb(3).map(|b| b.absolute(0.0, 8.0).w_full().opacity(0.0).a11y_hidden());
+        col().w_full().child(title).child(el().w_full().h(0.0).children(hidden))
+    };
+    let meta = fly(meta_id, meta.matched_crop().enter_delay(after));
     match zoom {
-        Zoom::Pictures => card.help(link.title.clone()).child(picture),
+        Zoom::Pictures => card
+            .tip(Tip::new(match evidence {
+                Some(e) => format!("{}\n{} · {}", link.title, e.field.label(), e.text),
+                None => link.title.clone(),
+            }))
+            .child(picture),
         Zoom::Titles => card.child(picture).child(words(title(13.5, 18.2, 2), 0)).child(meta),
         Zoom::Summaries => card.child(picture).child(words(title(14.5, 19.5, 2), 3)).child(meta),
-        Zoom::Feed => card.gap(10.0).child(meta).child(picture).child(words(title(17.0, 23.0, 3), 6)),
+        Zoom::Feed => card.gap(10.0).child(picture).child(words(title(17.0, 23.0, 3), 6)).child(meta),
     }
 }
 
@@ -886,6 +1141,10 @@ fn card(link: &LinkItem, now: i64, zoom: Zoom, l: &Look) -> El {
 fn zoom_to(s: &mut State, zoom: Zoom, tx: &mut Tx) {
     if zoom == s.zoom || !s.ghosts.is_empty() {
         return;
+    }
+    let suffix = format!("@{}", s.zoom.label());
+    if let Some(id) = tx.focused().and_then(|k| k.strip_suffix(suffix.as_str())).map(str::to_owned) {
+        tx.focus_when_shown(card_key(&id, zoom), true);
     }
     let list = shown(s);
     let hovered = s.hovered.as_ref().and_then(|id| list.iter().position(|l| &l.id == id));
@@ -940,6 +1199,7 @@ fn zoom_to(s: &mut State, zoom: Zoom, tx: &mut Tx) {
                 });
             }
             let switch = move |s: &mut State, _: Option<[f32; 4]>, tx: &mut Tx| {
+                s.zoomed_from = Some(s.zoom);
                 s.zoom = zoom;
                 s.ghosts.clear();
                 s.landing = Some(rows);
@@ -1039,40 +1299,61 @@ fn ghosts(s: &State, zoom: Zoom, at: usize, card: [f32; 4], land: f32, v: [f32; 
 /// A copy of each of the first cards' pictures, for the opening to fly in (`sphere::opening`).
 pub fn opening_pictures(s: &State, dark: bool) -> Vec<(String, El)> {
     let l = look(dark);
-    shown(s)
-        .into_iter()
-        .take(60)
-        .map(|link| {
-            let tile = el().fill(l.tile);
-            (
-                link.id.clone(),
-                match &link.image {
-                    Some(url) => tile.pixels_fit(&images::picture(&Request::whole(url, PICTURE)), SurfaceFit::Fill),
-                    None => tile,
-                },
-            )
-        })
-        .collect()
+    shown(s).into_iter().take(60).map(|link| (link.id.clone(), picture::fill(el().fill(l.tile), link, &[PICTURE], Zoom::Titles.mark(), &l))).collect()
 }
 
 /// The prototype's grid: cards in as many columns as fit at the zoom, built a row at a time as
 /// they scroll into view, so only those cards fetch their pictures. The feed is one column.
+/// The arrow keys in the link grid: ← and → step one card, ↑ and ↓ one row, Home and End go to
+/// the first and the last link. It reaches rows the list hasn't built yet: it scrolls the row in
+/// and focuses the card once it shows.
+fn grid_key(s: &mut State, e: &KeyEvent, tx: &mut Tx, columns: usize) -> bool {
+    if e.mods.cmd || e.mods.ctrl || e.mods.alt || e.mods.shift {
+        return false;
+    }
+    let suffix = format!("@{}", s.zoom.label());
+    let Some(id) = tx.focused().and_then(|k| k.strip_suffix(suffix.as_str())).map(str::to_owned) else { return false };
+    let list = shown(s);
+    let Some(at) = list.iter().position(|l| l.id == id) else { return false };
+    let last = list.len() - 1;
+    let to = match e.key {
+        Key::Left => at.saturating_sub(1),
+        Key::Right => (at + 1).min(last),
+        Key::Up => at.checked_sub(columns).unwrap_or(at),
+        Key::Down => {
+            if at + columns <= last {
+                at + columns
+            } else {
+                at
+            }
+        }
+        Key::Home => 0,
+        Key::End => last,
+        _ => return false,
+    };
+    let key = card_key(&list[to].id, s.zoom);
+    tx.scroll_into_view(format!("row-{}{suffix}", to / columns));
+    tx.focus_when_shown(key, true);
+    true
+}
+
 fn grid(s: &State, columns: usize, dark: bool) -> El {
     let rows = shown(s).len().div_ceil(columns);
     let zoom = s.zoom;
-    let grid = col().key("grid").w_full();
-    let grid = if zoom == Zoom::Feed { grid.max_w(FEED_W + 2.0 * CARD_PAD) } else { grid };
+    let grid = if zoom == Zoom::Feed { col().key("feed-grid").w_full().max_w(FEED_W + 2.0 * CARD_PAD) } else { col().key("grid").w_full() };
+    let grid = grid.role("grid").label("Links").focus_group().on_key(move |s: &mut State, e: &KeyEvent, tx: &mut Tx| grid_key(s, e, tx, columns));
     let row = move |s: &State, i: usize| {
         let l = look(dark);
         let now = now_ms();
         let gap = if zoom == Zoom::Feed { 40.0 } else { ROW_GAP };
-        shown(s)
-            .iter()
-            .skip(i * columns)
-            .take(columns)
-            .fold(row().w_full().equal_columns(columns).gap(CARD_GAP - 2.0 * CARD_PAD).pb(gap - 2.0 * CARD_PAD), |r, link| {
-                r.child(card(link, now, zoom, &l))
-            })
+        let hits = find::hits(s);
+        shown(s).iter().skip(i * columns).take(columns).fold(
+            row().w_full().equal_columns(columns).gap(CARD_GAP - 2.0 * CARD_PAD).pb(gap - 2.0 * CARD_PAD),
+            |r, link| {
+                let hit = hits.as_deref().and_then(|h| h.get(&link.id));
+                r.child(card(link, hit, now, zoom, s.landing.as_ref().and(s.zoomed_from), previewed(s).is_some(), &l))
+            },
+        )
     };
     if let Some(landing) = &s.landing {
         let (first, end) = (landing.start.min(rows), landing.end.min(rows));
@@ -1093,9 +1374,15 @@ fn grid(s: &State, columns: usize, dark: bool) -> El {
 }
 
 fn page(s: &State, cx: &mut Cx<State>, dark: bool, l: &Look) -> El {
+    let height = cx.layout_with("viewport", |r| r[3]).unwrap_or(600.0);
     let body = if shown(s).is_empty() {
-        let empty = if matches!(s.place, Place::Space(_)) || s.sync == Sync::Online { "Nothing here yet." } else { "Loading your library…" };
-        text(empty).key("empty").font(font(13.0, 400.0)).color(l.fg3)
+        if let Some(missed) = find::empty(s, place_name(s.place), height, l) {
+            missed
+        } else if matches!(s.place, Place::Space(_)) || (s.sync == Sync::Online && !s.filling) {
+            empty::page(place_name(s.place), height, l)
+        } else {
+            text("Loading your library…").key("empty").font(font(13.0, 400.0)).color(l.fg3)
+        }
     } else {
         let zoom = s.zoom;
         grid(s, cx.layout_with("viewport", move |r| columns(r[2], zoom)).unwrap_or(3), dark)
@@ -1107,7 +1394,7 @@ fn page(s: &State, cx: &mut Cx<State>, dark: bool, l: &Look) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_fade(ScrollFade::strength(FADE).end_only())
+        .scroll_fade(ScrollFade::strength(FADE).stops(&[(0.15, 0.45), (0.4, 0.8), (0.7, 0.96)]).end_only())
         .scroll_margin(FADE)
         .on_scroll_offset({
             let divider = divider.clone();
@@ -1118,11 +1405,11 @@ fn page(s: &State, cx: &mut Cx<State>, dark: bool, l: &Look) -> El {
             }
         })
         .child({
-            let page = col().key("page").w_full().pl(PAGE_PAD_LEFT - CARD_PAD).pr(PAGE_PAD_RIGHT - CARD_PAD).pt(PAGE_PAD_TOP).pb(80.0);
+            let page = col().key("page").w_full().pl(PAGE_PAD_LEFT - CARD_PAD).pr(PAGE_PAD_RIGHT - CARD_PAD).pt(PAGE_PAD_TOP).pb(PAGE_PAD_BOTTOM);
             if centered { page.items_center() } else { page }.child(body)
         });
     let opened = matches!(previewed(s), Some((_, true)));
-    let viewport = viewport.key("viewport").scroll_bar_styled(scroll_bar(l));
+    let viewport = viewport.key("viewport").scroll_bar_styled(scroll_bar(Reveal::Hover, l));
     col()
         .key("viewport-area")
         .w_full()
@@ -1135,7 +1422,7 @@ fn page(s: &State, cx: &mut Cx<State>, dark: bool, l: &Look) -> El {
                 el().key(format!("ghost-{}", g.id))
                     .matched(format!("picture-{}", g.id))
                     .pin(Some(g.rect[0] + CARD_PAD), Some(g.rect[1] + CARD_PAD), None, None)
-                    .size(w, w * 11.0 / 16.0)
+                    .size(w, w / s.zoom.picture_aspect())
                     .radius(PICTURE_RADIUS)
                     .a11y_hidden()
             }),
@@ -1150,6 +1437,15 @@ const GROW: Spring = Spring::new(0.26, 0.0);
 /// spring, a touch longer than a control's so a whole grid travelling reads as one move, with
 /// just enough bounce that it settles rather than stops.
 const REFLOW: Spring = Spring::new(0.36, 0.12);
+/// A card's title and meta that the old zoom didn't show (coming from Pictures) wait this long,
+/// most of `REFLOW`, and fade in as its picture settles, rather than waiting at their place while
+/// it flies there. The title and summary fly on their own, so neither is centred on a block that
+/// grows or shrinks; Titles keeps an unseen summary under each title for it to fade to and from.
+const WORDS_AFTER: f32 = 0.24;
+/// Feed's title and summary are set larger and much wider than any grid's, and text can't scale
+/// as it flies, so between Feed and a grid a card's words don't fly: the old ones fade where they
+/// were and the new ones wait this long, a third of `REFLOW`, and fade in as the picture grows into place.
+const FEED_WORDS_AFTER: f32 = 0.12;
 /// The opened link settles back a touch and fades as it closes, quickly.
 const CLOSE: SpringPair = SpringPair::new(Spring::new(0.2, 0.0), Spring::new(0.16, 0.0));
 /// The preview and the dim behind it come in on a quick spring and go on a quicker one.
@@ -1157,6 +1453,8 @@ const DIM: SpringPair = SpringPair::new(Spring::new(0.2, 0.0), Spring::new(0.14,
 
 /// The whole picture, for the preview: at most this many pixels a side, at its own shape.
 const WHOLE: (u32, u32) = (1400, 1400);
+/// An X post's avatar, on disk.
+const AVATAR: (u32, u32) = (96, 96);
 
 /// "Saved 3d ago", "Saved today", "Saved Mar 4".
 fn saved(created_ms: i64, now_ms: i64) -> String {
@@ -1170,24 +1468,14 @@ fn saved(created_ms: i64, now_ms: i64) -> String {
 
 /// The link's picture on the preview and the opened link, as the web app shows it: as wide as
 /// its place at a fixed 16:9, filled and cropped when its shape differs, so stepping between
-/// links never moves the text; None when the link has none. The sharper copy draws over the
-/// card's, so the card's shows until it loads and it shows the moment it does.
+/// links never moves the text; None when the link has none, and the site's mark when it won't
+/// load. The sharper copy draws over the card's, so the card's shows until it loads and it shows
+/// the moment it does.
 fn whole_picture(link: &LinkItem, l: &Look) -> Option<El> {
-    let url = link.image.as_deref()?;
-    let sharper = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(&images::picture(&Request::whole(url, WHOLE)), SurfaceFit::Fill);
+    link.image.as_ref()?;
     let ring = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(10.0).border(1.0, l.ring);
-    Some(
-        el().key("preview-picture")
-            .w_full()
-            .aspect_ratio(16.0 / 9.0)
-            .radius(10.0)
-            .clip_rounded(10.0)
-            .fill(l.tile)
-            .pixels_fit(&images::picture(&Request::whole(url, PICTURE)), SurfaceFit::Fill)
-            .child(sharper)
-            .child(ring)
-            .a11y_hidden(),
-    )
+    let tile = el().key("preview-picture").w_full().aspect_ratio(16.0 / 9.0).radius(10.0).clip_rounded(10.0).fill(l.tile).a11y_hidden();
+    Some(picture::fill(tile, link, &[PICTURE, WHOLE], 32.0, l).child(ring))
 }
 
 /// The page text the preview and the opened link show. The reader's text comes later; until then
@@ -1205,12 +1493,20 @@ fn page_text(link: &LinkItem, size: f32, lh: f32, l: &Look) -> El {
 /// the way, over the content under the toolbar, which then shows the way back in its title's
 /// place. Esc, a click on the dimmed card or Back closes it, and the sidebar stays usable; in the preview, ← and → step to the links
 /// beside it.
-fn overlay(s: &State, lead: f32, l: &Look) -> Vec<El> {
+/// Closes the preview or the opened link and puts focus back on its card, which may be another
+/// card than the one it opened from after ← and →.
+fn close_preview(s: &mut State, tx: &mut Tx) {
+    if let Some(p) = s.preview.take() {
+        tx.focus_when_shown(card_key(&p.id, s.zoom), tx.focus_visible());
+    }
+}
+
+fn overlay(s: &State, lead: f32, width: Option<f32>, l: &Look) -> Vec<El> {
     let Some((link, full)) = previewed(s) else {
         return Vec::new();
     };
     if full {
-        return vec![opened(s, link, lead, l)];
+        return vec![reader::opened(s, link, lead, width, l)];
     }
     let id = link.id.clone();
     let radius = kit(l.dark).radius.lg;
@@ -1219,7 +1515,7 @@ fn overlay(s: &State, lead: f32, l: &Look) -> Vec<El> {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .radius(radius)
         .clip_rounded(radius)
-        .backdrop_blur(2.0)
+        .backdrop_blur(6.0)
         .fill(oklcha(0.0, 0.0, 0.0, if l.dark { 0.35 } else { 0.14 }))
         .border(1.0, kit(l.dark).c.border_muted)
         .transition(Transition::opacity().springs(DIM))
@@ -1240,7 +1536,11 @@ fn overlay(s: &State, lead: f32, l: &Look) -> Vec<El> {
         .cursor(Cursor::Pointer)
         .transition(Transition::scale(0.97).combined(Transition::opacity()).springs(DIM))
         .child(peek(link, whole_picture(link, l), l))
-        .on_press(move |s: &mut State| preview(s, &id, true));
+        .focusable(true)
+        .no_focus_ring()
+        .autofocus()
+        .on_press(move |s: &mut State| preview(s, &id, true))
+        .modal_tx(true, close_preview);
     let stage = col()
         .key("preview-stage")
         .pin(Some(0.0), Some(TOOLBAR_HEIGHT), Some(0.0), Some(0.0))
@@ -1251,28 +1551,26 @@ fn overlay(s: &State, lead: f32, l: &Look) -> Vec<El> {
     vec![dim, stage]
 }
 
-/// The opened link's margin: its width, and where its picture sits below the way back.
-const MARGIN_W: f32 = 280.0;
 /// The preview's widest.
 const PEEK_W: f32 = 720.0;
-const MARGIN_PAD: [f32; 4] = [24.0, 18.0, 40.0, 24.0];
+/// The opened link's toolbar buttons.
 const CRUMB_H: f32 = 28.0;
-
-const MARGIN_GAP: f32 = 20.0;
 
 /// How far the preview's text and picture fade into its top edge and its footer as they scroll
 /// under them; nothing fades while there's nothing more to scroll that way.
 const PEEK_FADE: f32 = 32.0;
 
 /// What the preview holds: the picture, where the link is from, the title, the summary and the
-/// page's text, and a footer saying what a click does.
+/// page's text, and a footer saying what a click does. The summary, when there is one, sits in a
+/// quiet inset under its own label, as in the opened link's margin, so it never reads as the
+/// page's own words below it; the inset reaches out past the text so its words line up with the rest.
 fn peek(link: &LinkItem, picture: Option<El>, l: &Look) -> El {
     let now = now_ms();
     let meta = row()
         .w_full()
         .gap(6.0)
         .center_y()
-        .child(favicon(link, 14.0, l))
+        .child(picture::site_icon(link, 14.0, l))
         .child(text(link.domain.clone()).font(font(12.5, 400.0)).color(l.fg3))
         .child(text("·").font(font(12.5, 400.0)).color(l.fg3))
         .child(text(saved(link.created_at, now)).font(font(12.5, 400.0).features("'tnum' 1")).color(l.fg3));
@@ -1285,7 +1583,19 @@ fn peek(link: &LinkItem, picture: Option<El>, l: &Look) -> El {
         .pb(36.0)
         .child(meta)
         .child(text(link.title.clone()).font(font(24.0, 700.0).lh(29.0)).color(l.fg).wrap_anywhere().mt(8.0).mb(12.0))
-        .children(link.summary.as_deref().map(|t| text(one_line(t)).font(font(14.0, 400.0).lh(21.7)).color(l.fg2).wrap().mb(18.0)))
+        .children(link.summary.as_deref().map(|t| {
+            col()
+                .key("peek-summary")
+                .mx(-16.0)
+                .px(16.0)
+                .pt(12.0)
+                .pb(14.0)
+                .mb(24.0)
+                .radius(12.0)
+                .fill(l.hover)
+                .child(label("Summary", l))
+                .child(text(one_line(t)).font(font(14.0, 400.0).lh(21.7)).color(l.fg2).wrap())
+        }))
         .child(page_text(link, 17.0, 28.9, l));
     let body = col()
         .key("peek-body")
@@ -1318,126 +1628,29 @@ fn peek(link: &LinkItem, picture: Option<El>, l: &Look) -> El {
     col().key("peek").w_full().h_full().child(body).child(el().w_full().h(1.0).fill(solid(l.line, l.panel))).child(foot)
 }
 
-/// A small heading in the opened link's margin.
+/// A small heading over the preview's summary.
 fn label(t: &str, l: &Look) -> El {
     text(t.to_uppercase()).font(font(11.0, 600.0)).color(l.fg3).mb(6.0)
 }
 
-/// A link opened all the way, over the content under the toolbar, which shows the way back: a
-/// margin with the picture, where it's from, the summary, the tags and the actions, beside the
-/// title and the page's text, which scroll on their own. The actions that change a link come
-/// later; they show, marked as such, so their place is set. It takes every click on it, and the
-/// grid keeps its place underneath for when it closes.
-fn opened(s: &State, link: &LinkItem, lead: f32, l: &Look) -> El {
-    let now = now_ms();
-    let url = link.url.clone();
-    let site = row()
-        .key("preview-site")
-        .role("link")
-        .label(format!("Open {} in the browser", link.domain))
-        .focusable(true)
-        .gap(6.0)
-        .center_y()
-        .cursor(Cursor::Pointer)
-        .child(favicon(link, 14.0, l))
-        .child(text(link.domain.clone()).font(font(12.5, 500.0)).color(l.fg))
-        .child(icon(&BROWSER, 12.0).color(l.fg3))
-        .on_press(move |_: &mut State| crate::open_link(&url));
-    let facts =
-        col().w_full().gap(3.0).child(site).child(text(saved(link.created_at, now)).font(font(12.5, 400.0).features("'tnum' 1")).color(l.fg2));
-    let summary = link
-        .summary
-        .as_deref()
-        .map(|t| col().w_full().child(label("Summary", l)).child(text(one_line(t)).font(font(13.5, 400.0).lh(21.0)).color(l.fg2).wrap()));
-    let tags = (!link.tags.is_empty()).then(|| {
-        let chips = link.tags.iter().fold(row().w_full().gap(6.0).flex_wrap(), |r, tag| {
-            r.child(row().h(22.0).px(8.0).center().radius(99.0).fill(l.hover).child(text(format!("#{tag}")).font(font(12.0, 400.0)).color(l.fg2)))
-        });
-        col().w_full().child(label("Tags", l)).child(chips)
-    });
-    let url = link.url.clone();
-    let act = |key: &str, glyph: &'static Icon, name: &str| {
-        row()
-            .key(key.to_owned())
-            .role("button")
-            .label(name.to_owned())
-            .w_full()
-            .h(32.0)
-            .px(8.0)
-            .gap(10.0)
-            .center_y()
-            .radius(8.0)
-            .child(icon(glyph, 15.0).color(l.fg3))
-    };
-    let later = |key: &str, glyph: &'static Icon, name: &str| {
-        act(key, glyph, name)
-            .child(text(name.to_owned()).font(font(13.0, 400.0)).color(l.fg3).grow(1.0))
-            .child(text("soon").font(font(11.0, 400.0)).color(l.fg3))
-    };
-    let acts = col()
-        .w_full()
-        .ml(-8.0)
-        .gap(1.0)
-        .child(
-            act("preview-browser", &BROWSER, "Open in browser")
-                .focusable(true)
-                .hover(l.hover)
-                .press_scale(0.96)
-                .cursor(Cursor::Pointer)
-                .child(text("Open in browser").font(font(13.0, 400.0)).color(l.fg2).grow(1.0))
-                .child(kbd("⌘↵", l.panel, l))
-                .on_press(move |_: &mut State| crate::open_link(&url)),
-        )
-        .child(later("preview-done", &DONE, "Mark done"))
-        .child(later("preview-tags", &TAG, "Edit tags"))
-        .child(later("preview-delete", &TRASH, "Delete"));
-    let margin =
-        col().key("preview-margin").w(MARGIN_W).h_full().pt(MARGIN_GAP).pr(MARGIN_PAD[1]).pb(MARGIN_PAD[2]).pl(MARGIN_PAD[3]).gap(MARGIN_GAP);
-    let margin = margin.children(whole_picture(link, l)).child(facts).children(summary).children(tags).child(acts);
-    let reading = col().key("preview-text").grow(1.0).min_w(0.0).h_full().scroll(ScrollSpec { stick_bottom: false }).child(
-        col()
-            .w_full()
-            .max_w(680.0 + 84.0)
-            .pt(MARGIN_GAP)
-            .pr(56.0)
-            .pb(140.0)
-            .pl(28.0)
-            .child(text(link.title.clone()).font(font(34.0, 700.0).lh(38.8)).color(l.fg).wrap_anywhere().mb(24.0))
-            .child(page_text(link, 18.0, 31.0, l)),
-    );
-    let k = kit(l.dark);
-    col()
-        .key("opened")
-        .matched(OPENING)
-        .matched_motion(GROW)
-        .role("dialog")
-        .label(link.title.clone())
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .radius(k.radius.lg)
-        .clip_rounded(k.radius.lg)
-        .fill(l.panel)
-        .border(1.0, k.c.border_muted)
-        .transition(Transition::scale(0.98).combined(Transition::opacity()).springs(CLOSE))
-        .on_background_press(|_: &mut State| {})
-        .child(
-            col()
-                .key("opened-body")
-                .w_full()
-                .h_full()
-                .origin(0.5, 0.0)
-                .live_scale(grown().smooth(GROW))
-                .on_layout_tx(|_: &mut State, _, tx| {
-                    grown().set(1.0);
-                    tx.live_only();
-                })
-                .child(opened_bar(s, link, lead, l))
-                .child(row().w_full().grow(1.0).min_h(0.0).child(margin).child(reading)),
-        )
+/// When the app's scroll bar shows.
+#[derive(Clone, Copy)]
+enum Reveal {
+    /// While the pointer is anywhere over the area, or it scrolls: one big area, like the grid.
+    Hover,
+    /// Only while it scrolls (and a moment after) or the pointer is on the thumb, as on the
+    /// web: areas side by side, like the reader page and its details.
+    Scroll,
 }
 
 /// The app's scroll bar: thin, widening and darkening under the pointer.
-fn scroll_bar(l: &Look) -> ScrollBarStyle {
-    ScrollBarStyle::scroll_view(kit(l.dark)).width(6.0).hover_width(10.0).thumb(l.fg3.alpha(0.5)).thumb_hover(l.fg3.alpha(0.85))
+fn scroll_bar(reveal: Reveal, l: &Look) -> ScrollBarStyle {
+    let (thumb, thumb_hover) = (l.fg3.alpha(0.5), l.fg3.alpha(0.85));
+    let style = match reveal {
+        Reveal::Hover => ScrollBarStyle::scroll_view(kit(l.dark)),
+        Reveal::Scroll => ScrollBarStyle::menu_scroll(thumb, thumb_hover),
+    };
+    style.width(6.0).hover_width(10.0).thumb(thumb).thumb_hover(thumb_hover)
 }
 
 pub fn view(s: &State, account: &Account, cx: &mut Cx<State>) -> El {
@@ -1453,9 +1666,13 @@ pub fn view(s: &State, account: &Account, cx: &mut Cx<State>) -> El {
         .toolbar_in_panel()
         .titlebar_inset(cx.titlebar_inset());
     let lead = shell.toolbar_lead();
-    let shell = shell.main_overlay(overlay(s, lead, &l)).build(kit(dark));
+    let width = cx.layout_with("opened", |r| r[2]);
+    let shell = shell.main_overlay(overlay(s, lead, width, &l)).build(kit(dark));
+    let window = cx.layout_with("window", |r| [r[2], r[3]]).unwrap_or([1200.0, 800.0]);
+    let bar = cx.layout_with("opened-bar", |r| r).unwrap_or([0.0, 0.0, window[0], TOOLBAR_HEIGHT]);
+    let viewer = reader::viewer(s, window, bar, lead);
     let palette = palette::layers(s, &l);
-    el().key("window").w_full().h_full().child(shell).children(palette).children(update_dialog(s, &l))
+    el().key("window").w_full().h_full().child(shell).children(display_panel(s, &l)).children(viewer).children(palette).children(update_dialog(s, &l))
 }
 
 /// How long the pointer rests on the window's left edge before the closed sidebar peeks, so
@@ -1532,9 +1749,34 @@ fn zoom_key(zoom: Zoom, e: &KeyEvent) -> Option<Zoom> {
     }
 }
 
+/// ⇧V opens and closes the Display panel at once, with no animation, as a key used often should.
+/// While it's open, ← and → step the layout and Esc closes it.
+fn on_display_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
+    let m = e.mods;
+    let plain = !m.cmd && !m.ctrl && !m.alt;
+    if pressed(e, tx, "shift+v") {
+        tx.instant();
+        s.display = !s.display;
+        return true;
+    }
+    if !s.display {
+        return false;
+    }
+    match e.key {
+        Key::Escape => {
+            tx.instant();
+            s.display = false;
+        }
+        Key::Left | Key::Right if plain && !m.shift => zoom_to(s, s.zoom.step(if e.key == Key::Left { -1 } else { 1 }), tx),
+        _ => return false,
+    }
+    true
+}
+
 /// While a link is shown: ↵ opens the preview all the way, ⌘↵ opens the link in the browser,
-/// ← and → step to the links beside it and Esc closes it. The digits stay out of the zoom.
-fn on_preview_key(s: &mut State, e: &KeyEvent) -> bool {
+/// ← and → step to the links beside it and Esc closes it; opened all the way, ⌘↑ and ⌘↓ step to
+/// them and ⌘→ hides or shows the details. The digits stay out of the zoom.
+fn on_preview_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some((link, full)) = previewed(s) else { return false };
     let step = |by: isize| {
         let list = shown(s);
@@ -1543,31 +1785,80 @@ fn on_preview_key(s: &mut State, e: &KeyEvent) -> bool {
     };
     match e.key {
         Key::Enter if e.mods.cmd => crate::open_link(&link.url),
-        Key::Enter if !full => s.preview = Some(Preview { id: link.id.clone(), full: true }),
+        Key::Enter if !full => {
+            let id = link.id.clone();
+            preview(s, &id, true);
+        }
         Key::Left | Key::Right if !full && !e.mods.cmd && !e.mods.alt => {
             if let Some(id) = step(if e.key == Key::Left { -1 } else { 1 }) {
                 s.preview = Some(Preview { id, full });
             }
         }
-        Key::Escape => s.preview = None,
+        Key::Up | Key::Down if full && e.mods.cmd && !e.mods.alt && !e.mods.shift && !e.mods.ctrl => {
+            step_page(s, tx, if e.key == Key::Up { -1 } else { 1 });
+        }
+        Key::Right if full && e.mods.cmd && !e.mods.alt && !e.mods.shift && !e.mods.ctrl => s.hide_details = !s.hide_details,
+        Key::Escape if !full => s.preview = None,
         Key::Text(_) if !e.mods.cmd => {}
         _ => return false,
     }
     true
 }
 
-/// ⌘K opens and closes the command palette, and ⌘1 to ⌘4 go to the library's states. ⌘B toggles
+/// An arrow key while nothing has focus, or while the closed Display button has it, with nothing
+/// open over the grid, focuses the first card in view, so the arrows work on the grid without a
+/// Tab first. A focused field or other control keeps its arrows: this window handler hears them
+/// only after the focused control passed them on.
+fn arrow_into_grid(s: &State, e: &KeyEvent, tx: &mut Tx) -> bool {
+    let m = e.mods;
+    let open = s.palette.is_some() || s.display || s.preview.is_some() || s.account_menu || s.confirm_update;
+    if tx.focused().is_some_and(|k| k != "display")
+        || open
+        || m.cmd
+        || m.ctrl
+        || m.alt
+        || m.shift
+        || !matches!(e.key, Key::Up | Key::Down | Key::Left | Key::Right)
+    {
+        return false;
+    }
+    let Some(key) = shown(s).get(s.top_cards[0]).map(|link| card_key(&link.id, s.zoom)) else { return false };
+    tx.focus_when_shown(key, true);
+    true
+}
+
+/// ⌘K opens and closes the command palette, ⌘F finds in the page (Esc puts it away) and ⌘1 to
+/// ⌘4 go to the library's states. ⌘B toggles
 /// the sidebar, like the reference apps, and so do rune-kit's ⇧⌘B and ⌃⌘S. ⌥⌘R
-/// throws away the saved pictures and loads them again, for experiments.
+/// throws away the saved pictures and loads them again, for experiments. Letters match on any
+/// keyboard layout, so ⌘F is ⌘F with Ukrainian on too.
 pub fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if !matches!(s.phase, Phase::SignedIn(_)) {
         return false;
     }
-    if let Some(place) = shortcut(e) {
-        nav::go(s, place);
+    if s.x_theatre && e.key == Key::Escape {
+        reader::leave_screen(s);
         return true;
     }
-    if s.palette.is_none() && on_preview_key(s, e) {
+    if let Some(place) = shortcut(e) {
+        nav::go(s, place, tx);
+        return true;
+    }
+    if arrow_into_grid(s, e, tx) {
+        return true;
+    }
+    if s.palette.is_none() && on_display_key(s, e, tx) {
+        return true;
+    }
+    if s.palette.is_none() && on_preview_key(s, e, tx) {
+        return true;
+    }
+    if s.palette.is_none() && pressed(e, tx, "mod+f") {
+        find::open(s, tx);
+        return true;
+    }
+    if s.palette.is_none() && s.find.is_some() && e.key == Key::Escape {
+        find::close(s, tx);
         return true;
     }
     if s.palette.is_none()
@@ -1576,16 +1867,15 @@ pub fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         zoom_to(s, zoom, tx);
         return true;
     }
-    if e.is_command('k') && !e.mods.shift && !e.mods.alt {
+    if pressed(e, tx, "mod+k") {
         palette::toggle(s);
         return true;
     }
-    if e.is_command('r') && e.mods.alt && !e.mods.shift {
+    if pressed(e, tx, "mod+alt+r") {
         images::reset();
         return true;
     }
-    let cmd_b = e.is_command('b') && !e.mods.shift && !e.mods.alt;
-    if !(cmd_b || is_sidebar_toggle(e)) || e.key == Key::Escape {
+    if !(pressed(e, tx, "mod+b") || is_sidebar_toggle(e, tx)) || e.key == Key::Escape {
         return false;
     }
     s.sidebar.toggle();
@@ -1595,6 +1885,12 @@ pub fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_match_near_the_start_of_a_titles_excerpt_renders() {
+        let e = Evidence { field: crate::search::Field::Description, text: "a gpu guide".into(), marks: std::iter::once(2..5).collect() };
+        found_in(&e, true, &look(true));
+    }
 
     #[test]
     fn cards_fill_columns_of_at_least_230_points() {
@@ -1621,11 +1917,26 @@ mod tests {
     }
 
     #[test]
+    fn shift_v_opens_the_display_panel_and_arrows_step_the_layout_only_while_it_is_open() {
+        let key = |key: Key, shift: bool| KeyEvent { key, mods: rune::Mods { shift, ..rune::Mods::default() } };
+        let mut s = State::default();
+        let tx = &mut Tx::default();
+        assert!(!on_display_key(&mut s, &key(Key::Right, false), tx), "closed, → stays the grid's");
+        assert!(on_display_key(&mut s, &key(Key::Text("V".into()), true), tx));
+        assert!(s.display);
+        assert!(on_display_key(&mut s, &key(Key::Right, false), tx));
+        assert_eq!(s.zoom, Zoom::Summaries);
+        assert!(on_display_key(&mut s, &key(Key::Escape, false), tx));
+        assert!(!s.display);
+        assert!(!on_display_key(&mut s, &key(Key::Text("v".into()), false), tx), "v alone isn't the shortcut");
+    }
+
+    #[test]
     fn a_click_previews_a_link_and_going_elsewhere_closes_it() {
         let mut s = State::default();
         preview(&mut s, "a", false);
         assert_eq!(s.preview, Some(Preview { id: "a".into(), full: false }));
-        nav::go(&mut s, Place::Tab(Tab::All));
+        nav::go(&mut s, Place::Tab(Tab::All), &mut Tx::default());
         assert_eq!(s.preview, None);
     }
 
@@ -1634,6 +1945,40 @@ mod tests {
         assert_eq!(divider_opacity(0.0), 0.0);
         assert_eq!(divider_opacity(DIVIDER_RAMP / 2.0), 0.5);
         assert_eq!(divider_opacity(400.0), 1.0);
+    }
+
+    #[test]
+    fn command_up_and_down_step_through_the_links_only_once_one_is_opened_all_the_way() {
+        let key = |key: Key, cmd: bool| KeyEvent { key, mods: rune::Mods { cmd, ..rune::Mods::default() } };
+        let link = |id: &str, created_at: i64| LinkItem {
+            id: id.into(),
+            title: id.into(),
+            url: format!("https://{id}.test"),
+            domain: format!("{id}.test"),
+            image: None,
+            favicon: None,
+            description: None,
+            summary: None,
+            tags: Vec::new(),
+            status: "unread".into(),
+            created_at,
+            completed_at: None,
+            deleted_at: None,
+        };
+        let mut s = State { links: vec![link("a", 3), link("b", 2), link("c", 1)], place: Place::Tab(Tab::All), ..State::default() };
+        let tx = &mut Tx::default();
+        let order: Vec<String> = shown(&s).iter().map(|l| l.id.clone()).collect();
+        preview(&mut s, &order[1], false);
+        assert!(!on_preview_key(&mut s, &key(Key::Down, true), tx), "the small preview keeps ⌘↓");
+        preview(&mut s, &order[1], true);
+        assert!(on_preview_key(&mut s, &key(Key::Down, true), tx));
+        assert_eq!(s.preview, Some(Preview { id: order[2].clone(), full: true }));
+        assert!(on_preview_key(&mut s, &key(Key::Down, true), tx), "the last link stays");
+        assert_eq!(s.preview, Some(Preview { id: order[2].clone(), full: true }));
+        assert!(on_preview_key(&mut s, &key(Key::Up, true), tx));
+        assert!(on_preview_key(&mut s, &key(Key::Up, true), tx));
+        assert_eq!(s.preview, Some(Preview { id: order[0].clone(), full: true }));
+        assert!(!on_preview_key(&mut s, &key(Key::Down, false), tx), "↓ alone stays the page's scroll");
     }
 
     #[test]

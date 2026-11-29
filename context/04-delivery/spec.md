@@ -41,13 +41,27 @@ and API-key LiveStore sync. Card pictures are kept as small local copies in each
 library's folder and deleted with it on sign-out, or at the next launch that
 finds no session; at most 80 MB of them are kept decoded in memory, per
 [decision 0006](./.decisions/0006-bound-native-picture-memory.md). A click on a card opens a preview of the link over the grid,
-with the sidebar still usable; a click on the preview or ↵ opens it fully in
-the content area, and Esc steps back. ⌘-click opens the link in the browser.
+with the sidebar still usable. The preview shows a link's summary, when it has
+one, in a labelled inset above the page's own text, so the two never read as one.
+A click on the preview or ↵ opens it fully in
+the content area, and Esc steps back. Feed shows each link much as the preview
+does, its picture at the preview's 16:9 rather than the grid cards' 16:11, so a
+click on a Feed card opens the link fully at once. ⌘-click opens the link in the browser.
 Saved links open in the browser only when they are web
 addresses. The window's page is one `Place` value (a library state or a space
 by id), changed only through `nav::go`, so every navigation (sidebar, palette,
 ⌘1 to ⌘4 for the states in sidebar order, later menus and links) takes the
-same path. Between launches AppKit keeps the window's position and size, and
+same path. A navigation swaps the page at once, with no fade between the two
+pages' cards; a zoom change stays animated. Cards fly to their new places above
+the grid at full strength, and drop into the grid's layer only while a preview
+is open, so a preview opened mid-flight is on top from its first frame. A title the old zoom didn't show (coming from Pictures) fades in
+as its card lands, not at its place while the picture is still flying there.
+The title flies right under its picture, and the summary flies with it,
+fading in or out on the way. Between Feed and a grid the words don't fly,
+since Feed sets them larger and wider and text can't scale in flight: the old
+ones fade where they were and the new ones fade in as the picture grows into
+place. Feed's narrow, centred column is a column of its own rather than the
+grid's resized, so nothing in it slides over from where the grid was. In every zoom the site row sits under the picture. The zoom is picked in the toolbar's Display panel, as Linear's: four tiles, each a miniature of its layout, under a Display button or ⇧V. It stays open while a layout is picked, and a press outside, Esc or ⇧V closes it; ← and → step the layout while it's open, and 1 to 4 and ⌘+ and ⌘− work with it closed too. Opened by key it appears at once, by click it grows from the button. Its sort and filter rows are shown but do nothing yet. ⌘F finds in the page, as Linear's find in view: a "Search <page>…" field, with ✕ to clear it once it has words, takes the toolbar's trailing edge and the page keeps only the links every typed word matches as a run of letters (⌘K's looser letters-in-order matching would only puzzle in a page that isn't ranked), in the page's own order. Each found card says why it's there: the matched letters sit on a soft plate in its title and site, and a match the card doesn't show (description, summary, tag or URL) takes the summary's place as a line naming the field; Titles shows no summary, so there it takes the site's place, starting at the matched word, and a found card stays as tall as any other. In Pictures it joins the tooltip. ↵ keeps the words and hands the keys back to the grid, and Esc, or leaving the field empty, puts it away. It appears in its place out of a blur and a fade, rather than travelling in, and goes at once however it closes. Going to another page clears it, since a search was for the page it was typed on. When its words match nothing on the page, the page shows two link cards fanned out with a dashed blank one in front, then what was searched for and where, what search looks at (titles, summaries, tags and addresses), and the way on: the first other page whose links match, in sidebar order with All links last, which opens with the same words, and Clear search. A page that is empty for any other reason keeps its plain note. Letter shortcuts (⌘F, ⌘K, ⌘B, ⇧V and the rest) work whatever keyboard layout is on: on one with no Latin letters, such as Ukrainian, the key where the letter sits on a US keyboard counts, as it does in the menu bar. Between launches AppKit keeps the window's position and size, and
 `ui.json` in the app's folder keeps the page, the zoom (Pictures, Titles,
 Summaries or Feed) and the sidebar's state and width. Each value is checked as it loads and an
 unknown one falls back to its default, so no saved state can strand the app;
@@ -66,12 +80,60 @@ the sign-in error, signing out, opening the library, must-update) sit on the
 web sign-in card's dot grid, 1pt dots every 18pt, in faint grey; each dot
 brightens and dims slowly out of step with its neighbours, and the grid fades
 out toward the window's edges. Reduce Motion holds it still.
+After a sign-in the app waits up to 10 seconds for the library to catch up with
+the server, then opens with what the Mac has. The logo moves, grows and turns
+as it always does; if the wait passes 3 seconds one dim word, "Syncing",
+blurs in near the bottom of the window, where it stays put while the logo
+grows, with a soft light sweeping across it. There is no count,
+bar, percentage or ellipsis. The word blurs out as soon as the links arrive,
+before the logo opens into the library, so a quick download shows nothing
+extra. If the app opens before it has caught up,
+the toolbar says "Syncing" in the same way until the server's
+last page arrives (the server marks it `NoMore`). Under Reduce Motion both
+lines stay still. In a debug build `CLOUDSTASH_SLOW_SYNC=<ms>` holds back each
+page of that catch-up, to see the slow case against a fast local server.
 
 Local provider configuration is represented by committed 1Password references
 in `.env.example`. `bun run env:sync` explicitly and atomically materializes
 the ignored `.env` with mode `0600`; failed resolution preserves the
 previous local file and no plaintext backup is retained. Normal development
 starts do not contact 1Password.
+
+Local dev state is per checkout: `alchemy dev` keeps D1, KV and every Durable
+Object under `<checkout>/.alchemy` (`local/` plus `state/`, which names the DO
+folders), so a new worktree starts with an empty library. Test data moves as a
+plain links file instead of shared state, because a branch's D1 migration or
+events written into shared state break every other branch.
+`bun scripts/dev-seed.ts export` writes the signed-in library to
+`local/dev-data/links.jsonl` (one link per line: url, page details, summary,
+tags, done/failed), and `seed` writes it into an empty library over `/sync`
+with today's events. Seeded links arrive processed and already notified, so no
+page fetch, AI summary or source notification runs. The account is a test
+account (`ENABLE_TEST_AUTH=true`) or the session in `SEED_COOKIE`.
+The dev server seeds on its own: on each library's first `/sync` connection in
+a server run it runs `seed --if-empty` with that connection's session, so any
+account that signs in, Google included, finds the links. It lives only in
+`vite serve` (not in builds, Vitest or Storybook), skips a library that has
+ever had a link, logs one line and starts empty when the links file is missing,
+and `DEV_SEED=off` turns it off. See
+[decision 0010](./.decisions/0010-seed-empty-local-libraries-from-the-dev-server.md).
+The Mac app syncs with an API key rather than a cookie, so the plugin also
+seeds when a signed-in browser mints that key (`POST /api/connect/native`).
+
+Every worktree runs its own dev server at once. `bun run dev`
+(`scripts/dev.ts`) takes the first free port from 3000, starts a local
+stand-in for Google (`vercel-labs/emulate`, in-process) with two test
+accounts, `testuser@gmail.com`, whose library gets the test links, and
+`empty@cloudstash.test`, whose library is never filled (`tools/dev-seed/accounts.ts`),
+and runs `alchemy dev` on `127.0.0.1` at that port, failing rather
+than moving. Sign-in takes the production OAuth path against the stand-in;
+local accounts are keyed by email under `urn:cloudstash:local-google`, since
+the stand-in mints new subjects each start. The local `BETTER_AUTH_URL` is
+derived from the port, the variable `GOOGLE_EMULATOR_URL` exists on local
+stages only and is used only between loopback addresses, and a loopback
+server names its cookies `cloudstash-<port>` because browsers share cookies
+across ports. `DEV_GOOGLE=real` keeps real Google, which accepts only port 3000. The server writes its address to `.alchemy/dev-url` while it runs. Per
+[decision 0011](./.decisions/0011-run-worktrees-side-by-side.md).
 
 ## LiveStore Version
 
@@ -171,14 +233,32 @@ review artifacts unless the maintainer separately authorizes a remote action.
 
 The Mac app's version is `apps/native/Cargo.toml`'s. A release build is
 Cloudstash, which always talks to `https://cloudstash.dev`; a debug build
-(`scripts/run.sh`) is Cloudstash Dev, which talks to `http://127.0.0.1:3000`
-unless `CLOUDSTASH_URL` says otherwise and never updates. The two differ in
+(`scripts/run.sh`) is Cloudstash Dev, which talks to its worktree's dev server
+(the address in `.alchemy/dev-url`) unless `CLOUDSTASH_URL` says otherwise and
+never updates. Only Dev shows the
+frame meter and download readings at the foot of the sidebar. The two differ in
 bundle id (`dev.cloudstash.native` / `dev.cloudstash.native.dev`), name,
-executable, blue icon and menu bar ball, data, caches and keychain service
-(named by the bundle id), log file (`cloudstash.log` /
+executable, blue icon and menu bar ball, data and caches (named by the
+bundle id), where the sign-in key is kept (the release's keychain item; a
+file only the user can read in Dev's own folder, so a fresh worktree's build
+never asks for the login password, per
+[decision 0009](./.decisions/0009-keep-the-native-dev-key-in-a-file.md)), log file (`cloudstash.log` /
 `cloudstash-dev.log`) and sign-in link scheme (`cloudstash` /
 `cloudstash-dev`), so both run on one Mac at once, per
-[decision 0008](./.decisions/0008-give-native-debug-builds-their-own-app-identity.md). When `main` gets a version with no `native-v<version>` tag,
+[decision 0008](./.decisions/0008-give-native-debug-builds-their-own-app-identity.md).
+`scripts/run.sh` gives each worktree's Dev its own instance of all of these
+(id from the worktree's path: `dev.cloudstash.native.dev.<id>`,
+`cloudstash-dev-<id>`, `cloudstash-dev-<id>.log`, named "Cloudstash Dev ·
+<branch>"), quits only that worktree's copy, and draws the dev server's port onto the bottom
+of its icon as a red counter (`scripts/port-icon.swift`); the copy's dev meter shows the port too,
+and clicking it opens the web app, so every worktree's copy runs at once, per
+[decision 0011](./.decisions/0011-run-worktrees-side-by-side.md). Each worktree keeps its own
+`apps/native/target`, but `scripts/run.sh` starts a worktree's first build from a
+copy-on-write clone of the compiled dependencies in
+`~/Library/Caches/cloudstash/native-debug`, which every run replaces with the
+dependency units its own build used, so worktrees share those blocks and a new one
+builds only the app's crate; off APFS, or on another volume, it builds cold, per
+[decision 0012](./.decisions/0012-share-native-dependencies-between-worktrees.md). When `main` gets a version with no `native-v<version>` tag,
 `native-release.yml` builds a universal app (`apps/native/scripts/release.sh`),
 signs it with the maintainer's Developer ID and hardened runtime, notarizes and
 staples it and its disk image, and publishes them as the repository's latest

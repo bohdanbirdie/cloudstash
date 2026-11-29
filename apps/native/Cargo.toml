@@ -4,7 +4,7 @@
 
 [package]
 name = "cloudstash-native"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -18,6 +18,8 @@ minimum-version = "0.1.0"
 base64 = "0.22"
 # Checks updates' signatures (src/update.rs).
 ed25519-dalek = { version = "2", features = ["std"] }
+# Watches the sync connection's pages (src/livestore/library.rs).
+futures = "0.3"
 getrandom = "0.2"
 # Decodes and shrinks the link cards' pictures and the resize cursor (rune uses the same crate).
 image = { version = "0.25", default-features = false, features = [
@@ -68,6 +70,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
   "registry",
   "std",
 ] }
+# The playing video as macOS's "now playing" (src/now_playing.rs), without unsafe code of ours.
+souvlaki = { version = "0.9.3", default-features = false }
 
 # rune vendors patched crates; a dependency's [patch] does not reach us, so repeat it.
 [patch.crates-io]

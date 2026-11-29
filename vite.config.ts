@@ -8,6 +8,7 @@ import viteReact from "@vitejs/plugin-react";
 import { defineConfig, lazyPlugins } from "vite-plus";
 import type { Plugin, UserConfig } from "vite-plus";
 
+import { devSeed } from "./tools/dev-seed/vite-plugin";
 import {
   WORKER_COMPATIBILITY,
   WORKER_EFFECTIVE_COMPATIBILITY_FLAGS,
@@ -206,13 +207,6 @@ const baseConfig: UserConfig = {
       "react_perf/jsx-no-jsx-as-prop": "off",
       "react_perf/jsx-no-new-object-as-prop": "off",
       "react_perf/jsx-no-new-array-as-prop": "off",
-      "react/hooks": "off",
-      "react/refs": "off",
-      "react/set-state-in-effect": "off",
-      "react/exhaustive-effect-dependencies": "off",
-      "react/purity": "off",
-      "react/memo-dependencies": "off",
-      "react/immutability": "off",
       "jsx-a11y/no-autofocus": "off",
       "jsx-a11y/anchor-is-valid": "off",
       "jsx-a11y/click-events-have-key-events": "off",
@@ -327,6 +321,7 @@ const baseConfig: UserConfig = {
     viteReact(),
     livestoreDevtoolsPlugin({ schemaPath: "./src/livestore/schema.ts" }),
     prerenderMarketingPages(),
+    devSeed(),
   ]),
   server: {
     allowedHosts: [".trycloudflare.com"],

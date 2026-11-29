@@ -9,18 +9,18 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{
-    Color, Cursor, El, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Shadow, Span, Spring, SpringPair, SurfaceFit, TextEdit, Transition, Tx, col,
-    el, icon, oklcha, rich, row, text, text_input,
+    Color, Cursor, El, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Shadow, Span, Spring, SpringPair, TextEdit, Transition, Tx, col, el, icon,
+    oklcha, rich, row, text, text_input,
 };
 
-use super::{ALL, ARCHIVE, DONE, FAVICON, FEED, GRID, INBOX, Look, RESET, RETURN, SEARCH, SIGN_OUT, Zoom, font, scroll_bar, solid};
+use super::{ALL, ARCHIVE, DONE, FEED, GRID, INBOX, Look, RESET, RETURN, Reveal, SEARCH, SIGN_OUT, Zoom, font, scroll_bar, solid};
 use rune_kit::ScrollBar;
 
 use crate::State;
-use crate::images::{self, Lane, Request};
+use crate::images;
 use crate::livestore::library::{LinkItem, Tab};
 use crate::nav::{Place, go};
-use crate::search::{self, Evidence, Field, Hit};
+use crate::search::{self, Evidence, Hit};
 
 /// Links shown for a query at most; typing narrows them.
 const LIMIT: usize = 50;
@@ -66,7 +66,7 @@ pub fn toggle(s: &mut State) {
 struct Command {
     name: &'static str,
     glyph: &'static Icon,
-    run: fn(&mut State),
+    run: fn(&mut State, &mut Tx),
 }
 
 #[derive(Clone)]
@@ -83,17 +83,17 @@ struct Entry {
 
 fn commands(s: &State) -> [(&'static str, Command); 7] {
     let mode = match s.zoom {
-        Zoom::Feed => Command { name: "Show as grid", glyph: &GRID, run: |s| s.zoom = Zoom::Titles },
-        _ => Command { name: "Show as feed", glyph: &FEED, run: |s| s.zoom = Zoom::Feed },
+        Zoom::Feed => Command { name: "Show as grid", glyph: &GRID, run: |s, _| s.zoom = Zoom::Titles },
+        _ => Command { name: "Show as feed", glyph: &FEED, run: |s, _| s.zoom = Zoom::Feed },
     };
     [
-        ("Go to", Command { name: "Inbox", glyph: &INBOX, run: |s| go(s, Place::Tab(Tab::Inbox)) }),
-        ("Go to", Command { name: "Done", glyph: &DONE, run: |s| go(s, Place::Tab(Tab::Completed)) }),
-        ("Go to", Command { name: "Archive", glyph: &ARCHIVE, run: |s| go(s, Place::Tab(Tab::Archive)) }),
-        ("Go to", Command { name: "All links", glyph: &ALL, run: |s| go(s, Place::Tab(Tab::All)) }),
+        ("Go to", Command { name: "Inbox", glyph: &INBOX, run: |s, tx| go(s, Place::Tab(Tab::Inbox), tx) }),
+        ("Go to", Command { name: "Done", glyph: &DONE, run: |s, tx| go(s, Place::Tab(Tab::Completed), tx) }),
+        ("Go to", Command { name: "Archive", glyph: &ARCHIVE, run: |s, tx| go(s, Place::Tab(Tab::Archive), tx) }),
+        ("Go to", Command { name: "All links", glyph: &ALL, run: |s, tx| go(s, Place::Tab(Tab::All), tx) }),
         ("Actions", mode),
-        ("Actions", Command { name: "Clear picture cache", glyph: &RESET, run: |_| images::reset() }),
-        ("Actions", Command { name: "Sign out", glyph: &SIGN_OUT, run: crate::sign_out }),
+        ("Actions", Command { name: "Clear picture cache", glyph: &RESET, run: |_, _| images::reset() }),
+        ("Actions", Command { name: "Sign out", glyph: &SIGN_OUT, run: |s, _| crate::sign_out(s) }),
     ]
 }
 
@@ -157,12 +157,12 @@ fn point(s: &mut State, i: usize, at: PointerEvent, tx: &mut Tx) {
 }
 
 /// ↵ opens a link in the app, all the way, and ⌘↵ in the browser; either runs a command.
-fn activate(s: &mut State, item: &Item, browser: bool) {
+fn activate(s: &mut State, item: &Item, browser: bool, tx: &mut Tx) {
     s.palette = None;
     match item {
         Item::Link(hit) if browser => crate::open_link(&hit.link.url),
         Item::Link(hit) => super::preview(s, &hit.link.id, true),
-        Item::Command(c, _) => (c.run)(s),
+        Item::Command(c, _) => (c.run)(s, tx),
     }
 }
 
@@ -181,7 +181,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Enter => {
             if let Some(entry) = found.get(sel) {
-                activate(s, &entry.item, e.mods.cmd);
+                activate(s, &entry.item, e.mods.cmd, tx);
             }
         }
         Key::Escape => s.palette = None,
@@ -193,15 +193,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 /// A favicon, or the domain's initial when there's none or it can't be loaded, with the hairline outline pictures get.
 fn favicon(link: &LinkItem, l: &Look) -> El {
     let outline = if l.dark { oklcha(1.0, 0.0, 0.0, 0.1) } else { oklcha(0.0, 0.0, 0.0, 0.1) };
-    let tile = row().size(16.0, 16.0).center().radius(4.0).fill(l.tile);
-    let tile = match link.favicon.as_deref().map(|url| Request::new(url, FAVICON, Lane::Icon)).filter(|r| !images::failed(r)) {
-        Some(req) => tile.pixels_fit(&images::picture(&req), SurfaceFit::Fill),
-        None => {
-            let initial: String = link.domain.chars().take(1).flat_map(char::to_uppercase).collect();
-            tile.child(text(initial).font(font(9.0, 600.0)).color(l.fg2))
-        }
-    };
-    tile.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(4.0).border(1.0, outline))
+    super::picture::site_icon(link, 16.0, l).child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(4.0).border(1.0, outline))
 }
 
 /// `content` with its matched letters drawn in `strong` at weight 600.
@@ -213,12 +205,7 @@ fn marked(content: &str, marks: &[Range<usize>], size: f32, color: Color, strong
 /// Why a link is listed when the match isn't in its title or domain: the field, then the
 /// stretch of it that matched.
 fn evidence(e: &Evidence, l: &Look) -> El {
-    let label = match e.field {
-        Field::Tag => "Tagged",
-        Field::Description => "Description",
-        Field::Summary => "Summary",
-        _ => "URL",
-    };
+    let label = e.field.label();
     let at = label.len() + 1;
     let content = format!("{label} {}", e.text);
     let spans = std::iter::once(Span::new(0, label.len()).weight(500.0))
@@ -259,7 +246,7 @@ fn entry_row(i: usize, entry: &Entry, on: bool, l: &Look) -> El {
         .child(body.grow(1.0).min_w(0.0))
         .children(trail)
         .on_pointer_move_local(move |s: &mut State, at, tx: &mut Tx| point(s, i, at, tx))
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| activate(s, &item, tx.mods().cmd));
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| activate(s, &item, tx.mods().cmd, tx));
     if on { r.fill(l.active) } else { r }
 }
 
@@ -342,7 +329,7 @@ pub fn layers(s: &State, l: &Look) -> Vec<El> {
         .fill(l.panel)
         .child(input)
         .child(line())
-        .child(col().w_full().h(LIST_H).child(list.scroll_bar_styled(scroll_bar(l))))
+        .child(col().w_full().h(LIST_H).child(list.scroll_bar_styled(scroll_bar(Reveal::Hover, l))))
         .child(line())
         .child(footer);
     let panel = lifted(panel, l).modal(true, |s: &mut State| s.palette = None);

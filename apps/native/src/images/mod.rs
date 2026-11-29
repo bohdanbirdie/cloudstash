@@ -77,6 +77,9 @@ pub struct Stats {
     pub to_fill: usize,
 }
 
+/// What `open` is given to run when a picture turns out not to load.
+type OnFailure = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
     Visible,
@@ -108,12 +111,16 @@ struct Inner {
     uses: u64,
     /// The pictures on screen, kept in memory whatever their age.
     shown: HashSet<Request>,
+    /// The pictures an opened picture is showing big, kept the same way.
+    held: HashSet<Request>,
     queue: HashMap<Request, Job>,
     running: HashMap<Request, (Rank, String)>,
     fill: Vec<Request>,
     seq: u64,
     /// Downloads that might work later, and when to try them again.
     retry: HashMap<Request, Instant>,
+    /// Told when a picture turns out not to load, so the views draw what stands in for it.
+    on_failure: Option<OnFailure>,
 }
 
 fn inner() -> MutexGuard<'static, Inner> {
@@ -133,10 +140,12 @@ fn disk() -> Arc<Semaphore> {
 
 /// Keeps small copies in `dir` from now on, as a library opens. Copies at a size not in
 /// `sizes` are deleted, so changing a size makes new ones rather than keeping the old.
-pub fn open(dir: PathBuf, sizes: &[(u32, u32)]) {
+/// `on_failure` runs, on a download's thread, each time a picture turns out not to load.
+pub fn open(dir: PathBuf, sizes: &[(u32, u32)], on_failure: impl Fn() + Send + Sync + 'static) {
     let store = Store::open(dir, sizes);
     let mut g = inner();
     g.store = store;
+    g.on_failure = Some(Arc::new(on_failure));
 }
 
 /// Forgets everything and stops using the folder, as on sign-out; the folder goes with the
@@ -199,8 +208,8 @@ pub fn picture(req: &Request) -> Pixels {
     pixels
 }
 
-/// Whether `req` is known not to load, so the view can draw something in its place. A failure
-/// shows on the view's next build.
+/// Whether `req` is known not to load, so the view can draw something in its place. A new
+/// failure calls `open`'s `on_failure`, so the view builds again and finds it.
 pub fn failed(req: &Request) -> bool {
     inner().store.as_ref().is_some_and(|s| s.failed(req))
 }
@@ -221,6 +230,17 @@ pub fn visible(reqs: Vec<Request>) {
     }
     g.shown = reqs.into_iter().collect();
     g.pump();
+    g.trim();
+}
+
+/// The pictures shown big now, which stay in memory until the next list; an empty one lets
+/// them go.
+pub fn hold(reqs: Vec<Request>) {
+    let mut g = inner();
+    if g.held.is_empty() && reqs.is_empty() {
+        return;
+    }
+    g.held = reqs.into_iter().collect();
     g.trim();
 }
 
@@ -264,7 +284,9 @@ impl Inner {
             let Some(old) = self
                 .memory
                 .iter()
-                .filter(|(req, _)| !self.shown.contains(*req) && !self.queue.contains_key(*req) && !self.running.contains_key(*req))
+                .filter(|(req, _)| {
+                    !self.shown.contains(*req) && !self.held.contains(*req) && !self.queue.contains_key(*req) && !self.running.contains_key(*req)
+                })
                 .min_by_key(|(_, (_, used))| *used)
                 .map(|(req, _)| req.clone())
             else {
@@ -320,16 +342,22 @@ impl Inner {
                     }
                     Err(miss) => Err(miss),
                 };
-                inner().finish(&req, epoch, made);
+                let failed = inner().finish(&req, epoch, made);
+                if let Some(on_failure) = failed {
+                    on_failure();
+                }
             });
         }
     }
 
-    fn finish(&mut self, req: &Request, epoch: u64, made: Result<codec::Made, fetch::Miss>) {
+    /// Records a download's outcome and starts the next; returns `on_failure` when `req` turned
+    /// out not to load, for the caller to run once the lock is let go.
+    fn finish(&mut self, req: &Request, epoch: u64, made: Result<codec::Made, fetch::Miss>) -> Option<OnFailure> {
         if epoch != self.epoch {
-            return;
+            return None;
         }
         self.running.remove(req);
+        let mut failed = false;
         if let Some(store) = &mut self.store {
             match made {
                 Ok(m) => {
@@ -339,13 +367,17 @@ impl Inner {
                         pixels.set(m.width, m.height, m.rgba);
                     }
                 }
-                Err(fetch::Miss::Gone) => store.fail(req),
+                Err(fetch::Miss::Gone) => {
+                    store.fail(req);
+                    failed = true;
+                }
                 Err(fetch::Miss::Later) => {
                     self.retry.insert(req.clone(), Instant::now() + RETRY);
                 }
             }
         }
         self.pump();
+        failed.then(|| self.on_failure.clone()).flatten()
     }
 }
 
@@ -405,6 +437,29 @@ mod tests {
             running.insert(req(&format!("https://b.com/r{i}"), Lane::Picture), (Rank::Near, "b.com".to_owned()));
         }
         assert_eq!(pick(&queue, &running), None, "b.com is at its limit and the fill waits for it");
+    }
+
+    #[test]
+    fn a_picture_that_will_not_load_is_marked_failed_and_tells_the_views_once() {
+        let dir = std::env::temp_dir().join(format!("cloudstash-images-test-{}", std::process::id()));
+        let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&told);
+        let mut g = Inner {
+            store: Store::open(dir.clone(), &[(8, 8)]),
+            on_failure: Some(Arc::new(move || {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })),
+            ..Inner::default()
+        };
+        let gone = req("https://a.com/gone", Lane::Picture);
+        let later = req("https://a.com/later", Lane::Picture);
+        assert!(g.finish(&later, 0, Err(fetch::Miss::Later)).is_none());
+        assert!(!g.store.as_ref().unwrap().failed(&later), "a download that might work later isn't a failure");
+        g.finish(&gone, 0, Err(fetch::Miss::Gone)).expect("a failure tells the views")();
+        assert!(g.store.as_ref().unwrap().failed(&gone));
+        assert!(!g.missing(&gone), "a failed picture isn't downloaded again");
+        assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

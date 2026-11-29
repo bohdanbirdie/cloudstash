@@ -10,6 +10,8 @@ use super::pane::{PaneMotion, PaneState, Peek, SidebarPeek};
 use super::toolbar::{TOOLBAR_HEIGHT, Toolbar};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
+use crate::tooltip::{Tip, WithTip};
+
 type Apply = Box<dyn FnOnce(El) -> El>;
 /// Delayed hover on an element: `(e, enter, leave, zone)` peeks the sidebar once the pointer
 /// rests on the toggle or the window's edge, and ends the peek once it stays out of the hold.
@@ -311,12 +313,13 @@ impl SplitView {
             let hover = p.hover.take();
             if let Some(tg) = p.toggle.take().filter(|_| toggle) {
                 let label = if open { "Hide sidebar" } else { "Show sidebar" };
-                let mut button =
-                    IconButton::new(&super::SIDEBAR).variant(IconButtonVariant::GhostMuted).control_size(t.size).label(label).help(label);
+                let mut button = IconButton::new(&super::SIDEBAR).variant(IconButtonVariant::GhostMuted).control_size(t.size).label(label);
+                let mut tip = Tip::new(label);
                 if let Some(sc) = t.shortcut {
                     button = button.shortcut(sc);
+                    tip = tip.shortcut(sc);
                 }
-                let mut button = button.build(k).expanded(open);
+                let mut button = button.build(k).tip(tip).expanded(open);
                 if t.unread {
                     // A tween ends where it says; a spring's exit would run on unseen for a while.
                     let dot = el().key("sidebar-toggle-unread").size(7.0, 7.0).radius(3.5).fill(c.bg_accent);
@@ -371,6 +374,8 @@ impl SplitView {
             let content = Contents { pad: self.padding, slide: peek.is_some(), peek, band: Some(band), frame: self.frame };
             dock(&d, "sidebar-pane", p, true, content, &mut zones)
         });
+        // In the panel, the toolbar comes after the content in the tree, pinned over its top, so
+        // Tab goes from the sidebar to the content and then to the toolbar's controls.
         let toolbar = self.toolbar.unwrap_or_default().padding(lead).build(k).motion(spring);
         let (toolbar, above) = if self.in_panel { (Some(toolbar), None) } else { (None, Some(toolbar)) };
         let card = col()
@@ -387,8 +392,8 @@ impl SplitView {
             .border(1.0, c.border_muted)
             .clip_rounded(k.radius.lg)
             .motion(spring)
-            .children(toolbar)
-            .child(self.main.grow(1.0).min_h(0.0))
+            .child(self.main.grow(1.0).min_h(0.0).mt(if toolbar.is_some() { TOOLBAR_HEIGHT } else { 0.0 }))
+            .children(toolbar.map(|t| t.pin(Some(0.0), Some(0.0), Some(0.0), None)))
             .children(self.main_overlay);
         let mut below = row().key("main-row").w_full().grow(1.0).min_h(0.0).motion(spring).child(card);
         if let Some(mut p) = self.inspector {

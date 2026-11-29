@@ -18,12 +18,16 @@ mod log;
 mod login_item;
 mod menu_bar;
 mod nav;
+mod now_playing;
+mod reader;
 mod search;
 mod settings;
 mod shell;
 mod shell_kit;
+mod shimmer;
 mod sphere;
 mod theme;
+mod tooltip;
 mod ui_state;
 mod update;
 
@@ -88,6 +92,9 @@ pub(crate) struct State {
     loaded: bool,
     /// The logo is opening into the library (`sphere::opening`).
     intro: bool,
+    /// The library is still catching up with the server: set when it starts syncing, cleared once
+    /// the server says there's nothing more to fetch.
+    filling: bool,
     place: nav::Place,
     sync: Sync,
     backend: Option<Backend>,
@@ -107,8 +114,33 @@ pub(crate) struct State {
     ghosts: Vec<shell::Ghost>,
     /// While a zoom change lands: the rows the grid builds, not virtual (`shell::zoom_to`).
     landing: Option<std::ops::Range<usize>>,
+    /// The zoom that change came from, so what it didn't show waits for the pictures to land
+    /// before fading in.
+    zoomed_from: Option<shell::Zoom>,
     /// The link shown over the library, as a preview or all the way.
     preview: Option<shell::Preview>,
+    /// The X post video playing in the opened link, by its address.
+    x_video: Option<(String, rune::Player)>,
+    /// The link that video is in: it stops when another link is opened or this one closes.
+    x_video_link: String,
+    /// That video, as macOS knows it, so the keyboard's play key reaches it.
+    now_playing: now_playing::NowPlaying,
+    /// Where that video's bar is being dragged to, in seconds.
+    x_scrub: Option<f64>,
+    /// The video's time and state as its controls last drew them.
+    x_video_seen: (f64, u8),
+    /// The X post's pictures, shown big over the opened link.
+    lightbox: Option<shell::Lightbox>,
+    /// How far the picture shown big is zoomed and panned.
+    picture_zoom: shell::PictureZoom,
+    /// Whether the video is showing over the whole screen, in its own window.
+    x_theatre: bool,
+    /// The way to that window.
+    screen: Option<shell::ScreenLink>,
+    /// Whether the opened link's details column is put away.
+    hide_details: bool,
+    /// The worst-case data a Cloudstash Dev scene shows on the opened link (`shell::reader::worst`); 0 is the real link.
+    fixture: usize,
     /// Whether ⌘ is held alone, and since when, for the sidebar's shortcut hints.
     hints: shell::Hints,
     /// The command palette, while it's open.
@@ -128,12 +160,16 @@ pub(crate) struct State {
     confirm_update: bool,
     /// The account's menu, under its name, is open.
     account_menu: bool,
+    /// The toolbar's Display panel, with the layouts, is open.
+    display: bool,
+    /// ⌘F's find field and its words, while it's open.
+    find: Option<rune::TextEdit>,
 }
 
 /// Headless snapshots render a named scene and must not touch the keychain, the network or the
 /// saved window.
 fn headless() -> bool {
-    std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--tree" | "--script"))
+    std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--tree" | "--script" | "--out" | "--strip" | "--video" | "--html"))
 }
 
 fn new_state() -> State {
@@ -149,7 +185,8 @@ fn new_state() -> State {
 
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     ui_state::poll(s, now, tx);
-    shell::poll_hints(s, now)
+    let video = shell::poll_video(s, tx);
+    shell::poll_hints(s, now) || video
 }
 
 #[derive(Clone)]
@@ -165,6 +202,7 @@ impl Backend {
             Ok(Some(account)) => {
                 s.sync = Sync::Connecting;
                 s.loaded = false;
+                s.filling = true;
                 // The logo opens into the library after a sign-in, not each time the app starts.
                 s.intro = matches!(s.phase, Phase::Finishing | Phase::WaitingForBrowser);
                 if s.intro {
@@ -206,9 +244,9 @@ impl Backend {
     /// Starts syncing the signed-in library into its own folder, one per server and library.
     fn open_library(&self, account: &Account) -> Result<Library, String> {
         let api_key = self.auth.api_key()?.ok_or("The saved session is missing its key.")?;
-        let (on_links, on_status) = (self.ui.clone(), self.ui.clone());
+        let (on_links, on_status, on_failure) = (self.ui.clone(), self.ui.clone(), self.ui.clone());
         let dir = self.libraries().join(&account.library_id);
-        images::open(dir.join("images"), &shell::IMAGE_SIZES);
+        images::open(dir.join("images"), &shell::IMAGE_SIZES, move || on_failure.update(|_, _| {}));
         Ok(library::start(
             library::Config { base: self.auth.base.clone(), library_id: account.library_id.clone(), api_key, dir },
             move |links| {
@@ -235,6 +273,16 @@ impl Backend {
             {
                 let ui = self.ui.clone();
                 move || ui.update(update::too_old)
+            },
+            {
+                let ui = self.ui.clone();
+                move || {
+                    ui.update(|s, tx| {
+                        s.filling = false;
+                        // The toolbar's "Syncing" blurs out rather than vanishing; the server, not a click, caused it.
+                        tx.animated();
+                    })
+                }
             },
         ))
     }
@@ -278,7 +326,7 @@ fn cancel_sign_in(s: &mut State) {
     s.phase = Phase::SignedOut;
 }
 
-/// Receives `cloudstash://` (Dev: `cloudstash-dev://`) links from macOS, including the one that launched the app.
+/// Receives `cloudstash://` (Dev: `cloudstash-dev://`, a worktree's copy `cloudstash-dev-<instance>://`) links from macOS, including the one that launched the app.
 fn open_url(s: &mut State, link: &str, _: &mut Tx) {
     let Some(backend) = s.backend.clone() else {
         s.early_link = Some(link.to_owned());
@@ -296,9 +344,13 @@ fn open_url(s: &mut State, link: &str, _: &mut Tx) {
     });
 }
 
-/// The dev meter's readings: downloads running and waiting in view, then the pictures' cache on
-/// disk and how much of the background fill is done; clicking the cache empties it.
+/// The dev meter's readings, in Cloudstash Dev only: the dev server's port, which opens the web
+/// app when clicked; downloads running and waiting in view; then the pictures' cache on disk and
+/// how much of the background fill is done, which empties the cache when clicked.
 fn devtools_probes() {
+    let base = flavor::base();
+    let port = flavor::port().map_or_else(|| base.clone(), |p| format!(":{p}"));
+    fps::probe_pressable(move || port.clone(), move || open_browser(&base));
     fps::probe(|| {
         let s = images::stats();
         if s.waiting == 0 { format!("{} req", s.downloading) } else { format!("{} req +{}", s.downloading, s.waiting) }
@@ -342,6 +394,8 @@ fn sign_out(s: &mut State) {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     sphere::hide();
     let t = theme::palette(cx.system_dark());
+    cx.focus_ring(theme::FOCUS_RING.0, theme::FOCUS_RING.1, t.focus);
+    tooltip::install(cx);
     let opening = s.intro && matches!(s.phase, Phase::SignedIn(_)) && !matches!(s.sync, Sync::Failed(_));
     if !opening {
         sphere::cancel();
@@ -367,7 +421,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             } else {
                 (el().w_full().h_full().fill(t.card).window_drag(), Vec::new())
             };
-            return el().key("root").w_full().h_full().child(under).child(sphere::opening::<State>(t.card_foreground, t.card, s.loaded, pictures));
+            let caption =
+                shimmer::shimmer("caption", "Syncing", TextStyle::new(13.0, 500.0).lh(20.0), 80.0, false, t.hint_foreground, t.card_foreground);
+            return el().key("root").w_full().h_full().child(under).child(sphere::opening::<State>(
+                t.card_foreground,
+                t.card,
+                s.loaded,
+                pictures,
+                caption,
+            ));
         }
         (Phase::SignedIn(_), _) if !s.loaded && !matches!(s.sync, Sync::Failed(_)) => {
             progress("Opening your library", "Getting your latest links.".into(), t)
@@ -667,6 +729,14 @@ fn signed_in_scene(s: &mut State, tab: Tab) {
 /// Worst-case links after Emil Kowalski's break-ui catalog, shaped like the library's: an X
 /// post's title with line breaks and emoji, a bare URL as the title, a one-letter title, markup
 /// that must stay literal, a long host, and enough links to scroll. English only for now.
+/// The first link opened all the way, as Cloudstash Dev's worst-case post.
+fn reader_scene(s: &mut State) {
+    signed_in_scene(s, Tab::Inbox);
+    let id = s.links[0].id.clone();
+    shell::preview(s, &id, true);
+    s.fixture = 1;
+}
+
 fn worst_case_scene(s: &mut State, tab: Tab) {
     signed_in_scene(s, tab);
     let link = |id: String, title: &str, url: &str, status: &str, created_at: i64| LinkItem {
@@ -707,6 +777,17 @@ fn worst_case_scene(s: &mut State, tab: Tab) {
     s.links = links;
 }
 
+/// Find in view over links that match it in different places: a title, a description, a
+/// tag, a URL, so each card shows why it's there.
+fn find_why_scene(s: &mut State, zoom: shell::Zoom) {
+    worst_case_scene(s, Tab::Inbox);
+    s.zoom = zoom;
+    s.links[6].title = "GPU-driven canvas rendering".to_owned();
+    s.links[7].tags = vec!["gpu".to_owned(), "graphics".to_owned()];
+    s.links[8].url = "https://example.com/talks/gpu-text-shaping".to_owned();
+    s.find = Some(rune::TextEdit::new("gpu"));
+}
+
 fn main() {
     log::start();
     let size = if headless() { None } else { rune_mac::saved_size(ui_state::WINDOW) };
@@ -725,6 +806,12 @@ fn main() {
                 s.intro = true;
                 sphere::begin();
             }),
+            ("opening-slow", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                s.links.clear();
+                (s.loaded, s.filling, s.intro) = (false, true, true);
+                sphere::begin();
+            }),
             ("opening-wide", |s| {
                 worst_case_scene(s, Tab::Inbox);
                 s.sidebar.set_open(false);
@@ -732,6 +819,11 @@ fn main() {
                 sphere::begin();
             }),
             ("signed-in", |s| signed_in_scene(s, Tab::Inbox)),
+            ("empty", |s| signed_in_scene(s, Tab::Archive)),
+            ("still-filling", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                s.filling = true;
+            }),
             ("completed", |s| signed_in_scene(s, Tab::Completed)),
             ("collapsed", |s| {
                 signed_in_scene(s, Tab::Inbox);
@@ -778,7 +870,37 @@ fn main() {
                 let id = s.links[0].id.clone();
                 shell::preview(s, &id, true);
             }),
+            ("tooltip", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                tooltip::hold_open("Hide sidebar");
+            }),
+            ("tooltip-reader", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                let id = s.links[0].id.clone();
+                shell::preview(s, &id, true);
+                tooltip::hold_open("Open in browser");
+            }),
+            ("reader", reader_scene),
+            ("reader-picture", |s| {
+                reader_scene(s);
+                let pictures = [(4000, 200), (200, 4000), (1600, 1200)]
+                    .map(|(w, h)| shell::Picture { url: format!("https://placehold.co/{w}x{h}.png"), size: (w, h) })
+                    .to_vec();
+                s.lightbox = Some(shell::Lightbox { pictures, at: 2 });
+            }),
+            ("reader-video", |s| {
+                reader_scene(s);
+                s.x_video = Some((shell::WORST_VIDEO.to_owned(), rune::Player::file("missing.mp4")));
+                s.x_video_link = s.preview.as_ref().map(|p| p.id.clone()).unwrap_or_default();
+            }),
             ("signed-in-worst", |s| worst_case_scene(s, Tab::Inbox)),
+            ("places", |s| {
+                worst_case_scene(s, Tab::Inbox);
+                s.links.truncate(15);
+                for link in &mut s.links[12..] {
+                    link.status = "completed".to_owned();
+                }
+            }),
             ("palette-worst", |s| {
                 worst_case_scene(s, Tab::Inbox);
                 s.palette = Some(shell::Palette::showing("e", 0));
@@ -839,6 +961,49 @@ fn main() {
                 s.phase = Phase::SignedOut;
                 s.update = update::Update::Required(None);
             }),
+            ("find", |s| {
+                signed_in_scene(s, Tab::All);
+                let mut find = rune::TextEdit::new("design");
+                find.focused = true;
+                s.find = Some(find);
+            }),
+            ("find-why", |s| find_why_scene(s, shell::Zoom::Titles)),
+            ("find-why-summaries", |s| find_why_scene(s, shell::Zoom::Summaries)),
+            ("find-none-light", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                s.find = Some(rune::TextEdit::new("calm"));
+            }),
+            ("find-worst-long", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                s.find = Some(rune::TextEdit::new("how to set up a kubernetes operator for postgres backups with point-in-time recovery"));
+            }),
+            ("find-worst-mixed", |s| {
+                signed_in_scene(s, Tab::Archive);
+                s.find = Some(rune::TextEdit::new("“local-first” café 👇 <b>"));
+            }),
+            ("find-worst-rtl", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                s.find = Some(rune::TextEdit::new("מדריך React שלום"));
+            }),
+            ("find-worst-count", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                let template = s.links[3].clone();
+                s.links.extend((0..1284).map(|i| LinkItem { id: format!("calm{i}"), title: format!("Calm notes {i}"), ..template.clone() }));
+                s.find = Some(rune::TextEdit::new("calm notes"));
+            }),
+            ("find-worst-feed", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                s.zoom = shell::Zoom::Feed;
+                s.find = Some(rune::TextEdit::new("calm"));
+            }),
+            ("find-worst-one", |s| {
+                signed_in_scene(s, Tab::Inbox);
+                s.find = Some(rune::TextEdit::new("j"));
+            }),
+            ("find-none", |s| {
+                signed_in_scene(s, Tab::All);
+                s.find = Some(rune::TextEdit::new("kubernetes operator"));
+            }),
             ("palette-empty", |s| {
                 worst_case_scene(s, Tab::Inbox);
                 s.palette = Some(shell::Palette::showing("kubernetes operator", 0));
@@ -849,15 +1014,20 @@ fn main() {
         min_size: Some((900.0, 560.0)),
         on_key: Some(shell::on_key),
         poll: Some(poll),
-        ..AppSpec::new(flavor::NAME, size, new_state, view)
+        ..AppSpec::new(flavor::identity().name.as_str(), size, new_state, view)
     })
     .chrome(Chrome { full_size_content: true, traffic_lights: Some((21.0, 21.0)), drag_regions: true })
+    .tab_visits_controls(true)
     .font_smoothing(FontSmoothing::Off)
     .on_frame_encoded({
-        devtools_probes();
-        let mut tracker = fps::Tracker::default();
+        if flavor::DEV {
+            devtools_probes();
+        }
+        let mut tracker = flavor::DEV.then(fps::Tracker::default);
         move |frame| {
-            tracker.frame(frame);
+            if let Some(tracker) = &mut tracker {
+                tracker.frame(frame);
+            }
             sphere::frame(frame, headless().then_some(1.0 / 60.0));
         }
     })
@@ -866,6 +1036,7 @@ fn main() {
     .on_open_url(open_url)
     .menu_item(MenuItem::new("Settings…", |s: &mut State, _| settings::open(s)).key_equivalent("cmd+comma".parse().expect("a valid shortcut")));
     let (settings_ui, settings_window) = app.window(settings::window(FONTS, NOTO_SANS));
+    let (screen_ui, screen_window) = app.window(shell::screen_window(FONTS, NOTO_SANS));
     let auth = match Auth::from_env() {
         Ok(auth) => Arc::new(auth),
         Err(e) => {
@@ -886,14 +1057,20 @@ fn main() {
                 let ui = ui.clone();
                 move || ui.update(|_, _| {})
             });
+            reader::on_ready({
+                let ui = ui.clone();
+                move || ui.update(|_, _| {})
+            });
             ui
         },
     };
     let stored = backend.clone();
     let link = settings::link(settings_ui, settings_window, backend.ui.clone());
+    let screen = shell::screen_link(screen_ui, screen_window, backend.ui.clone());
     backend.ui.update(move |s, tx| {
         s.backend = Some(stored);
         s.settings = Some(link);
+        s.screen = Some(screen);
         if let Some(link) = s.early_link.take() {
             open_url(s, &link, tx);
         }

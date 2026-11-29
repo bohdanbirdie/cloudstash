@@ -1,10 +1,14 @@
 //! Sign-in through the browser with a `cloudstash://` deep link, the usual desktop pattern
-//! (`cloudstash-dev://` for Cloudstash Dev, which asks the page for it with `app=dev`; `flavor.rs`).
+//! (`cloudstash-dev://` for Cloudstash Dev, which asks the page for it with `app=dev`, and
+//! `cloudstash-dev-<instance>://` for a worktree's copy, with `app=dev-<instance>`; `flavor.rs`).
 //!
 //! The app opens Cloudstash's `/connect/native` page with a random `state` and a PKCE challenge,
 //! and remembers both in a pending file so a link can complete sign-in even after a relaunch.
 //! The signed-in page opens `cloudstash://auth/callback?code=…&state=…`, macOS hands the link to the
 //! app, and the app exchanges the code and its verifier for its own API key, kept in the keychain.
+//! Cloudstash Dev keeps its key in a file in its own folder instead: macOS asks for the login
+//! password whenever a differently signed build reads a keychain item, and every worktree builds
+//! its own copy of Dev.
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,7 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use crate::flavor::{self, BUNDLE_ID, SCHEME};
+use crate::flavor;
 
 /// A pending sign-in older than this is ignored, matching the page's patience.
 const PENDING_TTL_SECS: u64 = 10 * 60;
@@ -53,7 +57,7 @@ pub struct Keychain {
 
 impl Keychain {
     fn entry(&self) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(BUNDLE_ID, &self.account).map_err(|e| e.to_string())
+        keyring::Entry::new(&flavor::identity().bundle_id, &self.account).map_err(|e| e.to_string())
     }
 }
 
@@ -78,6 +82,32 @@ impl KeyStore for Keychain {
     }
 }
 
+/// Cloudstash Dev's key for one server, in a file only this user can read.
+pub struct KeyFile {
+    path: PathBuf,
+}
+
+impl KeyStore for KeyFile {
+    fn load(&self) -> Result<Option<String>, String> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(key) => Ok(Some(key.trim().to_owned()).filter(|k| !k.is_empty())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("key file: {e}")),
+        }
+    }
+
+    fn save(&self, api_key: &str) -> Result<(), String> {
+        write_private(&self.path, api_key).map_err(|e| format!("key file: {e}"))
+    }
+
+    fn clear(&self) -> Result<(), String> {
+        match std::fs::remove_file(&self.path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("key file: {e}")),
+            _ => Ok(()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Account {
     pub name: Option<String>,
@@ -97,7 +127,7 @@ pub enum Link {
 /// The app's own folder: the pending sign-in, the libraries and the saved window.
 pub fn state_dir() -> Result<PathBuf, String> {
     let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_owned())?;
-    Ok(PathBuf::from(home).join("Library/Application Support").join(BUNDLE_ID))
+    Ok(PathBuf::from(home).join("Library/Application Support").join(&flavor::identity().bundle_id))
 }
 
 pub struct Auth {
@@ -111,7 +141,13 @@ pub struct Auth {
 impl Auth {
     pub fn from_env() -> Result<Auth, String> {
         let base = flavor::base();
-        Ok(Auth { store: Box::new(Keychain { account: base.clone() }), base, state_dir: state_dir()? })
+        let state_dir = state_dir()?;
+        let store: Box<dyn KeyStore> = if flavor::DEV {
+            Box::new(KeyFile { path: state_dir.join("keys").join(URL_SAFE_NO_PAD.encode(&base)) })
+        } else {
+            Box::new(Keychain { account: base.clone() })
+        };
+        Ok(Auth { store, base, state_dir })
     }
 
     fn pending_file(&self) -> PathBuf {
@@ -137,8 +173,8 @@ impl Auth {
         let mut page =
             Url::parse_with_params(&format!("{}/connect/native", self.base), [("state", state.as_str()), ("code_challenge", challenge.as_str())])
                 .map_err(|e| e.to_string())?;
-        if flavor::DEV {
-            page.query_pairs_mut().append_pair("app", "dev");
+        if let Some(app) = &flavor::identity().app {
+            page.query_pairs_mut().append_pair("app", app);
         }
         Ok(page.into())
     }
@@ -153,7 +189,7 @@ impl Auth {
         let Ok(url) = Url::parse(link) else {
             return Link::Ignored;
         };
-        if url.scheme() != SCHEME || url.host_str() != Some("auth") || url.path() != "/callback" {
+        if url.scheme() != flavor::identity().scheme || url.host_str() != Some("auth") || url.path() != "/callback" {
             return Link::Ignored;
         }
         let param = |name: &str| url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
@@ -237,7 +273,7 @@ fn random_token() -> Result<String, String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// Writes a file only this user can read: it holds the PKCE verifier.
+/// Writes a file only this user can read: it holds the PKCE verifier, or Cloudstash Dev's key.
 fn write_private(path: &PathBuf, contents: &str) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -264,4 +300,26 @@ fn device_name() -> String {
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Mac".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn the_dev_key_file_keeps_the_key_to_this_user_until_cleared() {
+        let dir = std::env::temp_dir().join(format!("cloudstash-key-file-{}", std::process::id()));
+        let store = KeyFile { path: dir.join("keys").join("http---127-0-0-1-3000") };
+        assert_eq!(store.load(), Ok(None));
+        store.save("lb_one").unwrap();
+        store.save("lb_two").unwrap();
+        assert_eq!(store.load(), Ok(Some("lb_two".to_owned())));
+        assert_eq!(std::fs::metadata(&store.path).unwrap().permissions().mode() & 0o777, 0o600);
+        store.clear().unwrap();
+        store.clear().unwrap();
+        assert_eq!(store.load(), Ok(None));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
