@@ -114,6 +114,40 @@ pub fn palette(dark: bool) -> Palette {
     }
 }
 
+/// Colours over pictures and video, the same in both themes: the dark stage they sit on and white
+/// controls over a shade, so the controls read over any picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Media {
+    /// Behind a video, around the picture where it doesn't fill its frame.
+    pub letterbox: Color,
+    /// The picture viewer's stage and its bars.
+    pub stage: Color,
+    /// The controls' glyphs, their time and the played part of the line.
+    pub on: Color,
+    /// A control under the pointer.
+    pub hover: Color,
+    /// The part of the line still to play.
+    pub track: Color,
+    /// The shade under the controls at the video's edge, clearing towards its middle.
+    pub shade: Color,
+    /// The round play button over a video's first picture, and its ring.
+    pub play: Color,
+    pub play_ring: Color,
+}
+
+pub fn media() -> Media {
+    Media {
+        letterbox: Color::BLACK,
+        stage: oklch(0.1, 0.0, 0.0),
+        on: Color::WHITE,
+        hover: oklcha(1.0, 0.0, 0.0, 0.16),
+        track: oklcha(1.0, 0.0, 0.0, 0.35),
+        shade: oklcha(0.0, 0.0, 0.0, 0.6),
+        play: oklcha(0.0, 0.0, 0.0, 0.55),
+        play_ring: oklcha(1.0, 0.0, 0.0, 0.28),
+    }
+}
+
 /// A Space's colour from its hue. Every hue gets the same lightness, so no Space is louder than another.
 pub fn space(dark: bool, hue: f32) -> Color {
     if dark { oklch(0.74, 0.13, hue) } else { oklch(0.6, 0.15, hue) }

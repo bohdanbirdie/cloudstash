@@ -66,6 +66,46 @@ page's name alone, so pages that are renamed or added later need nothing of
 their own. A search that matches nothing keeps its own empty page in the same
 style.
 
+## Opened Link (Mac app)
+
+A link opened all the way is a reader page: it shows the original, to skim,
+read and copy without leaving the app, with one way on to the browser.
+Rationale:
+[decision 0006](./.decisions/0006-open-links-as-a-reader-page-fed-by-adapters.md).
+
+- The page is one centred reading column that holds only the original: a first
+  line saying where it is from, then what the link reads as.
+- What the library holds about the link sits in a details column beside the
+  page, set apart by space with no line: its tags, when it was saved and its
+  source as named rows, then its summary. The toolbar puts the column away,
+  the app remembers that, and the column gives way when the window is too
+  narrow for both.
+- ⌘↑ and ⌘↓ go to the link before and after it in the list, as the toolbar's
+  arrows do.
+- An adapter decides what a link reads as. An X post reads as the post: its
+  author, text, media, link preview and quoted post, with no counts. Every
+  other link shows its title, picture and description with an "Open in
+  browser" button.
+- Any picture in the page (a post's, a link card's, a quoted post's, a plain
+  page's) grows out of its place to fill the window on a black stage, between
+  the app's own toolbar (the zoom, the way to the browser) and
+  which picture this is. It zooms, pans and slides to the next picture; Esc or
+  a click beside it sends it back. A right click on a picture copies it or its
+  address.
+- A post's video plays in place under the app's own controls (play, a bar to
+  drag, the time, the sound, full screen), which show under the pointer and
+  while it is paused. Full screen plays it in a window of its own that fills
+  the screen; the app's window stays as it is. While a video is open the app
+  is what macOS has as now playing, so the keyboard's play key is the video's
+  and no other app's; leaving the link gives the key back. Videos are
+  streamed, never saved.
+- Adapters read the original when a link is first opened in a run and keep it
+  in memory. Nothing they read is saved or synced.
+- Changing the open link swaps the page at once, with no motion. The toolbar's
+  "‹ Library state" goes back to the list.
+- The link's quick preview over the grid is unchanged: the picture, the title
+  and the summary.
+
 ## Search and Organization
 
 Search executes against local SQLite and requires every query word to match at
@@ -102,6 +142,9 @@ follows [decision 0003](./.decisions/0003-use-a-ball-of-dots-in-a-well-as-logo.m
 - Red is only for destructive actions and errors.
 - Green and amber appear only for a real status, with an icon and words. The
   text stays grey.
+- Over pictures and video, controls are white on a dark shade or stage, the
+  same in both themes, so they read over any picture (the Mac app's `media`
+  tokens).
 - Space colours and saved links' pictures are the user's content and stay
   colourful. A Space colour is a rounded square, and every Space hue has the
   same lightness.

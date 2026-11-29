@@ -27,10 +27,12 @@ mod empty;
 mod find;
 mod palette;
 mod picture;
+mod reader;
 use crate::livestore::library::{LinkItem, Tab};
 use crate::shell_kit::{PaneState, SidebarPeek, SidebarToggle, SplitView, TOOLBAR_HEIGHT, Toolbar, is_sidebar_toggle, pressed};
 use crate::{Phase, State, Sync};
 pub use palette::{Palette, toggle as toggle_palette};
+pub use reader::{Lightbox, Picture, PictureZoom, ScreenLink, WORST_VIDEO, poll_video, screen_link, screen_window};
 
 const SIDEBAR_W: f32 = 248.0;
 const SIDEBAR_MIN: f32 = 200.0;
@@ -126,6 +128,7 @@ pub fn preview(s: &mut State, id: &str, full: bool) {
         grown().set(GROWN_FROM);
     }
     s.preview = Some(Preview { id: id.to_owned(), full });
+    s.lightbox = None;
 }
 
 /// How large the opened page draws. It mounts at the preview's size and springs to full with the
@@ -135,6 +138,18 @@ fn grown() -> &'static Live<f32> {
     GROWN.get_or_init(|| Live::new(1.0))
 }
 const GROWN_FROM: f32 = 0.9;
+
+/// Opens the link that many places from the open one, in the page's order, in its place.
+fn step_page(s: &mut State, tx: &mut Tx, by: isize) {
+    let Some((link, true)) = previewed(s) else { return };
+    tx.instant();
+    let list = shown(s);
+    let Some(at) = list.iter().position(|x| x.id == link.id).and_then(|at| usize::try_from(at as isize + by).ok()) else { return };
+    if let Some(next) = list.get(at).map(|x| x.id.clone()) {
+        s.preview = Some(Preview { id: next, full: true });
+        s.lightbox = None;
+    }
+}
 
 fn previewed(s: &State) -> Option<(&LinkItem, bool)> {
     let p = s.preview.as_ref()?;
@@ -200,10 +215,10 @@ static SORT: Icon = glyph!("cs-sort", r#"<path d="M5 3v10M2.5 10.5 5 13l2.5-2.5M
 static FILTER: Icon = glyph!("cs-filter", r#"<path d="M2.5 4h11M4.5 8h7M6.5 12h3"/>"#);
 static CARD_FIELDS: Icon = glyph!("cs-card-fields", r#"<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M5 6.5h6M5 9.5h4"/>"#);
 static BACK: Icon = glyph!("cs-back", r#"<path d="m10 4-4 4 4 4"/>"#);
-static TAG: Icon = glyph!("cs-tag", r#"<path d="M2.5 8.2V3.5a1 1 0 0 1 1-1h4.7l5.3 5.3-5.7 5.7-5.3-5.3Z"/><circle cx="5.5" cy="5.5" r=".8"/>"#);
-static TRASH: Icon = glyph!("cs-trash", r#"<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>"#);
 static BROWSER: Icon =
     glyph!("cs-browser", r#"<path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5"/><path d="M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/>"#);
+/// The opened link's details column, in its toolbar.
+static DETAILS: Icon = glyph!("cs-details", r#"<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M10 3v10"/>"#);
 static SIGN_OUT: Icon = glyph!("cs-sign-out", r#"<path d="M6 13.5H3.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1H6"/><path d="m10 11 3-3-3-3M13 8H6"/>"#);
 static RESET: Icon = glyph!("cs-reset", r#"<path d="M3 8a5 5 0 1 0 1.5-3.5"/><path d="M3 2.5v3h3"/>"#);
 static RETURN: Icon = glyph!("cs-return", r#"<path d="M12.5 3.5v4a2 2 0 0 1-2 2h-7"/><path d="m6 6.5-3 3 3 3"/>"#);
@@ -212,6 +227,22 @@ static SETTINGS: Icon = glyph!(
     r#"<g transform="scale(0.6667)" stroke-width="2.1"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g>"#
 );
 static SEARCH: Icon = glyph!("cs-search", r#"<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>"#);
+static VERIFIED: Icon = glyph!(
+    "cs-verified",
+    r#"<path d="M8 1.8 9.6 3.1l2 -.1.6 1.9 1.6 1.2-.6 1.9.6 1.9-1.6 1.2-.6 1.9-2-.1L8 14.2l-1.6-1.3-2 .1-.6-1.9-1.6-1.2.6-1.9-.6-1.9 1.6-1.2.6-1.9 2 .1Z"/><path d="m5.8 8.1 1.5 1.5 3-3"/>"#
+);
+static PLAY: Icon = glyph!("cs-play", r#"<path d="M5.5 3.5v9l7-4.5-7-4.5Z" fill="currentColor"/>"#);
+static PAUSE: Icon = glyph!("cs-pause", r#"<path d="M5.5 3.5v9M10.5 3.5v9" stroke-width="2.4"/>"#);
+static SOUND: Icon = glyph!(
+    "cs-sound",
+    r#"<path d="M2.5 6.5h2l3-2.5v8l-3-2.5h-2Z" fill="currentColor"/><path d="M10 6a3 3 0 0 1 0 4M11.8 4.2a5.5 5.5 0 0 1 0 7.6"/>"#
+);
+static MUTED: Icon = glyph!("cs-muted", r#"<path d="M2.5 6.5h2l3-2.5v8l-3-2.5h-2Z" fill="currentColor"/><path d="m10.5 6.5 3 3M13.5 6.5l-3 3"/>"#);
+static FORWARD: Icon = glyph!("cs-forward", r#"<path d="m6 4 4 4-4 4"/>"#);
+static EXPAND: Icon = glyph!("cs-expand", r#"<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/>"#);
+static SHRINK: Icon = glyph!("cs-shrink", r#"<path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5l4-4M6.5 9.5l-4 4"/>"#);
+static UP: Icon = glyph!("cs-up", r#"<path d="m4 10 4-4 4 4"/>"#);
+static DOWN: Icon = glyph!("cs-down", r#"<path d="m4 6 4 4 4-4"/>"#);
 static CLEAR: Icon = glyph!("cs-clear", r#"<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>"#);
 
 /// The HTML prototype's tokens.
@@ -627,31 +658,6 @@ fn place_name(place: Place) -> &'static str {
     }
 }
 
-/// The toolbar while a link is open all the way: the way back in the title's place, so it moves
-/// as the title does when the sidebar opens or closes.
-fn opened_bar(s: &State, lead: f32, l: &Look) -> El {
-    let place = place_name(s.place);
-    let back = row()
-        .key("preview-back")
-        .role("button")
-        .label(format!("Back to {place}"))
-        .focusable(true)
-        .h(CRUMB_H)
-        .pl(4.0)
-        .pr(8.0)
-        .gap(4.0)
-        .center_y()
-        .radius(8.0)
-        .hover(l.hover)
-        .press_scale(0.96)
-        .cursor(Cursor::Pointer)
-        .help("Back  Esc")
-        .child(icon(&BACK, 14.0).color(l.fg2))
-        .child(text(place).font(font(13.5, 500.0)).color(l.fg))
-        .on_press(|s: &mut State| s.preview = None);
-    row().key("opened-bar").w_full().h(TOOLBAR_HEIGHT).pl(lead).pr(16.0).center_y().window_drag().child(back)
-}
-
 fn toolbar(s: &State, l: &Look) -> Toolbar {
     let title = match s.place {
         Place::Space(id) => match SPACES.iter().find(|space| space.id == id) {
@@ -904,7 +910,7 @@ const PAGE_PAD_BOTTOM: f32 = 80.0;
 /// A card's picture, whole: at most this many pixels a side, at its own shape.
 const PICTURE: (u32, u32) = (800, 420);
 const FAVICON: (u32, u32) = (28, 28);
-pub const IMAGE_SIZES: [(u32, u32); 3] = [PICTURE, FAVICON, WHOLE];
+pub const IMAGE_SIZES: [(u32, u32); 4] = [PICTURE, FAVICON, WHOLE, AVATAR];
 
 /// The pictures a card draws.
 fn card_images(link: &LinkItem) -> impl Iterator<Item = Request> + '_ {
@@ -1402,7 +1408,7 @@ fn page(s: &State, cx: &mut Cx<State>, dark: bool, l: &Look) -> El {
             if centered { page.items_center() } else { page }.child(body)
         });
     let opened = matches!(previewed(s), Some((_, true)));
-    let viewport = viewport.key("viewport").scroll_bar_styled(scroll_bar(l));
+    let viewport = viewport.key("viewport").scroll_bar_styled(scroll_bar(Reveal::Hover, l));
     col()
         .key("viewport-area")
         .w_full()
@@ -1446,6 +1452,8 @@ const DIM: SpringPair = SpringPair::new(Spring::new(0.2, 0.0), Spring::new(0.14,
 
 /// The whole picture, for the preview: at most this many pixels a side, at its own shape.
 const WHOLE: (u32, u32) = (1400, 1400);
+/// An X post's avatar, on disk.
+const AVATAR: (u32, u32) = (96, 96);
 
 /// "Saved 3d ago", "Saved today", "Saved Mar 4".
 fn saved(created_ms: i64, now_ms: i64) -> String {
@@ -1492,12 +1500,12 @@ fn close_preview(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn overlay(s: &State, lead: f32, l: &Look) -> Vec<El> {
+fn overlay(s: &State, lead: f32, width: Option<f32>, l: &Look) -> Vec<El> {
     let Some((link, full)) = previewed(s) else {
         return Vec::new();
     };
     if full {
-        return vec![opened(s, link, lead, l)];
+        return vec![reader::opened(s, link, lead, width, l)];
     }
     let id = link.id.clone();
     let radius = kit(l.dark).radius.lg;
@@ -1542,14 +1550,10 @@ fn overlay(s: &State, lead: f32, l: &Look) -> Vec<El> {
     vec![dim, stage]
 }
 
-/// The opened link's margin: its width, and where its picture sits below the way back.
-const MARGIN_W: f32 = 280.0;
 /// The preview's widest.
 const PEEK_W: f32 = 720.0;
-const MARGIN_PAD: [f32; 4] = [24.0, 18.0, 40.0, 24.0];
+/// The opened link's toolbar buttons.
 const CRUMB_H: f32 = 28.0;
-
-const MARGIN_GAP: f32 = 20.0;
 
 /// How far the preview's text and picture fade into its top edge and its footer as they scroll
 /// under them; nothing fades while there's nothing more to scroll that way.
@@ -1623,127 +1627,29 @@ fn peek(link: &LinkItem, picture: Option<El>, l: &Look) -> El {
     col().key("peek").w_full().h_full().child(body).child(el().w_full().h(1.0).fill(solid(l.line, l.panel))).child(foot)
 }
 
-/// A small heading in the opened link's margin.
+/// A small heading over the preview's summary.
 fn label(t: &str, l: &Look) -> El {
     text(t.to_uppercase()).font(font(11.0, 600.0)).color(l.fg3).mb(6.0)
 }
 
-/// A link opened all the way, over the content under the toolbar, which shows the way back: a
-/// margin with the picture, where it's from, the summary, the tags and the actions, beside the
-/// title and the page's text, which scroll on their own. The actions that change a link come
-/// later; they show, marked as such, so their place is set. It takes every click on it, and the
-/// grid keeps its place underneath for when it closes.
-fn opened(s: &State, link: &LinkItem, lead: f32, l: &Look) -> El {
-    let now = now_ms();
-    let url = link.url.clone();
-    let site = row()
-        .key("preview-site")
-        .role("link")
-        .label(format!("Open {} in the browser", link.domain))
-        .focusable(true)
-        .gap(6.0)
-        .center_y()
-        .cursor(Cursor::Pointer)
-        .child(picture::site_icon(link, 14.0, l))
-        .child(text(link.domain.clone()).font(font(12.5, 500.0)).color(l.fg))
-        .child(icon(&BROWSER, 12.0).color(l.fg3))
-        .on_press(move |_: &mut State| crate::open_link(&url));
-    let facts =
-        col().w_full().gap(3.0).child(site).child(text(saved(link.created_at, now)).font(font(12.5, 400.0).features("'tnum' 1")).color(l.fg2));
-    let summary = link
-        .summary
-        .as_deref()
-        .map(|t| col().w_full().child(label("Summary", l)).child(text(one_line(t)).font(font(13.5, 400.0).lh(21.0)).color(l.fg2).wrap()));
-    let tags = (!link.tags.is_empty()).then(|| {
-        let chips = link.tags.iter().fold(row().w_full().gap(6.0).flex_wrap(), |r, tag| {
-            r.child(row().h(22.0).px(8.0).center().radius(99.0).fill(l.hover).child(text(format!("#{tag}")).font(font(12.0, 400.0)).color(l.fg2)))
-        });
-        col().w_full().child(label("Tags", l)).child(chips)
-    });
-    let url = link.url.clone();
-    let act = |key: &str, glyph: &'static Icon, name: &str| {
-        row()
-            .key(key.to_owned())
-            .role("button")
-            .label(name.to_owned())
-            .w_full()
-            .h(32.0)
-            .px(8.0)
-            .gap(10.0)
-            .center_y()
-            .radius(8.0)
-            .child(icon(glyph, 15.0).color(l.fg3))
-    };
-    let later = |key: &str, glyph: &'static Icon, name: &str| {
-        act(key, glyph, name)
-            .child(text(name.to_owned()).font(font(13.0, 400.0)).color(l.fg3).grow(1.0))
-            .child(text("soon").font(font(11.0, 400.0)).color(l.fg3))
-    };
-    let acts = col()
-        .w_full()
-        .ml(-8.0)
-        .gap(1.0)
-        .child(
-            act("preview-browser", &BROWSER, "Open in browser")
-                .focusable(true)
-                .hover(l.hover)
-                .press_scale(0.96)
-                .cursor(Cursor::Pointer)
-                .child(text("Open in browser").font(font(13.0, 400.0)).color(l.fg2).grow(1.0))
-                .child(kbd("⌘↵", l.panel, l))
-                .on_press(move |_: &mut State| crate::open_link(&url)),
-        )
-        .child(later("preview-done", &DONE, "Mark done"))
-        .child(later("preview-tags", &TAG, "Edit tags"))
-        .child(later("preview-delete", &TRASH, "Delete"));
-    let margin =
-        col().key("preview-margin").w(MARGIN_W).h_full().pt(MARGIN_GAP).pr(MARGIN_PAD[1]).pb(MARGIN_PAD[2]).pl(MARGIN_PAD[3]).gap(MARGIN_GAP);
-    let margin = margin.children(whole_picture(link, l)).child(facts).children(summary).children(tags).child(acts);
-    let reading = col().key("preview-text").grow(1.0).min_w(0.0).h_full().scroll(ScrollSpec { stick_bottom: false }).child(
-        col()
-            .w_full()
-            .max_w(680.0 + 84.0)
-            .pt(MARGIN_GAP)
-            .pr(56.0)
-            .pb(140.0)
-            .pl(28.0)
-            .child(text(link.title.clone()).font(font(34.0, 700.0).lh(38.8)).color(l.fg).wrap_anywhere().mb(24.0))
-            .child(page_text(link, 18.0, 31.0, l)),
-    );
-    let k = kit(l.dark);
-    col()
-        .key("opened")
-        .matched(OPENING)
-        .matched_motion(GROW)
-        .role("dialog")
-        .label(link.title.clone())
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .radius(k.radius.lg)
-        .clip_rounded(k.radius.lg)
-        .fill(l.panel)
-        .border(1.0, k.c.border_muted)
-        .transition(Transition::scale(0.98).combined(Transition::opacity()).springs(CLOSE))
-        .on_background_press(|_: &mut State| {})
-        .modal_tx(false, close_preview)
-        .child(
-            col()
-                .key("opened-body")
-                .w_full()
-                .h_full()
-                .origin(0.5, 0.0)
-                .live_scale(grown().smooth(GROW))
-                .on_layout_tx(|_: &mut State, _, tx| {
-                    grown().set(1.0);
-                    tx.live_only();
-                })
-                .child(opened_bar(s, lead, l))
-                .child(row().w_full().grow(1.0).min_h(0.0).child(margin).child(reading)),
-        )
+/// When the app's scroll bar shows.
+#[derive(Clone, Copy)]
+enum Reveal {
+    /// While the pointer is anywhere over the area, or it scrolls: one big area, like the grid.
+    Hover,
+    /// Only while it scrolls (and a moment after) or the pointer is on the thumb, as on the
+    /// web: areas side by side, like the reader page and its details.
+    Scroll,
 }
 
 /// The app's scroll bar: thin, widening and darkening under the pointer.
-fn scroll_bar(l: &Look) -> ScrollBarStyle {
-    ScrollBarStyle::scroll_view(kit(l.dark)).width(6.0).hover_width(10.0).thumb(l.fg3.alpha(0.5)).thumb_hover(l.fg3.alpha(0.85))
+fn scroll_bar(reveal: Reveal, l: &Look) -> ScrollBarStyle {
+    let (thumb, thumb_hover) = (l.fg3.alpha(0.5), l.fg3.alpha(0.85));
+    let style = match reveal {
+        Reveal::Hover => ScrollBarStyle::scroll_view(kit(l.dark)),
+        Reveal::Scroll => ScrollBarStyle::menu_scroll(thumb, thumb_hover),
+    };
+    style.width(6.0).hover_width(10.0).thumb(thumb).thumb_hover(thumb_hover)
 }
 
 pub fn view(s: &State, account: &Account, cx: &mut Cx<State>) -> El {
@@ -1759,9 +1665,13 @@ pub fn view(s: &State, account: &Account, cx: &mut Cx<State>) -> El {
         .toolbar_in_panel()
         .titlebar_inset(cx.titlebar_inset());
     let lead = shell.toolbar_lead();
-    let shell = shell.main_overlay(overlay(s, lead, &l)).build(kit(dark));
+    let width = cx.layout_with("opened", |r| r[2]);
+    let shell = shell.main_overlay(overlay(s, lead, width, &l)).build(kit(dark));
+    let window = cx.layout_with("window", |r| [r[2], r[3]]).unwrap_or([1200.0, 800.0]);
+    let bar = cx.layout_with("opened-bar", |r| r).unwrap_or([0.0, 0.0, window[0], TOOLBAR_HEIGHT]);
+    let viewer = reader::viewer(s, window, bar, lead);
     let palette = palette::layers(s, &l);
-    el().key("window").w_full().h_full().child(shell).children(display_panel(s, &l)).children(palette).children(update_dialog(s, &l))
+    el().key("window").w_full().h_full().child(shell).children(display_panel(s, &l)).children(viewer).children(palette).children(update_dialog(s, &l))
 }
 
 /// How long the pointer rests on the window's left edge before the closed sidebar peeks, so
@@ -1863,8 +1773,9 @@ fn on_display_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// While a link is shown: ↵ opens the preview all the way, ⌘↵ opens the link in the browser,
-/// ← and → step to the links beside it and Esc closes it. The digits stay out of the zoom.
-fn on_preview_key(s: &mut State, e: &KeyEvent) -> bool {
+/// ← and → step to the links beside it and Esc closes it; opened all the way, ⌘↑ and ⌘↓ step to
+/// them. The digits stay out of the zoom.
+fn on_preview_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some((link, full)) = previewed(s) else { return false };
     let step = |by: isize| {
         let list = shown(s);
@@ -1873,13 +1784,19 @@ fn on_preview_key(s: &mut State, e: &KeyEvent) -> bool {
     };
     match e.key {
         Key::Enter if e.mods.cmd => crate::open_link(&link.url),
-        Key::Enter if !full => s.preview = Some(Preview { id: link.id.clone(), full: true }),
+        Key::Enter if !full => {
+            let id = link.id.clone();
+            preview(s, &id, true);
+        }
         Key::Left | Key::Right if !full && !e.mods.cmd && !e.mods.alt => {
             if let Some(id) = step(if e.key == Key::Left { -1 } else { 1 }) {
                 s.preview = Some(Preview { id, full });
             }
         }
-        Key::Escape => s.preview = None,
+        Key::Up | Key::Down if full && e.mods.cmd && !e.mods.alt && !e.mods.shift && !e.mods.ctrl => {
+            step_page(s, tx, if e.key == Key::Up { -1 } else { 1 });
+        }
+        Key::Escape if !full => s.preview = None,
         Key::Text(_) if !e.mods.cmd => {}
         _ => return false,
     }
@@ -1917,6 +1834,10 @@ pub fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if !matches!(s.phase, Phase::SignedIn(_)) {
         return false;
     }
+    if s.x_theatre && e.key == Key::Escape {
+        reader::leave_screen(s);
+        return true;
+    }
     if let Some(place) = shortcut(e) {
         nav::go(s, place, tx);
         return true;
@@ -1927,7 +1848,7 @@ pub fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.palette.is_none() && on_display_key(s, e, tx) {
         return true;
     }
-    if s.palette.is_none() && on_preview_key(s, e) {
+    if s.palette.is_none() && on_preview_key(s, e, tx) {
         return true;
     }
     if s.palette.is_none() && pressed(e, tx, "mod+f") {
@@ -2022,6 +1943,40 @@ mod tests {
         assert_eq!(divider_opacity(0.0), 0.0);
         assert_eq!(divider_opacity(DIVIDER_RAMP / 2.0), 0.5);
         assert_eq!(divider_opacity(400.0), 1.0);
+    }
+
+    #[test]
+    fn command_up_and_down_step_through_the_links_only_once_one_is_opened_all_the_way() {
+        let key = |key: Key, cmd: bool| KeyEvent { key, mods: rune::Mods { cmd, ..rune::Mods::default() } };
+        let link = |id: &str, created_at: i64| LinkItem {
+            id: id.into(),
+            title: id.into(),
+            url: format!("https://{id}.test"),
+            domain: format!("{id}.test"),
+            image: None,
+            favicon: None,
+            description: None,
+            summary: None,
+            tags: Vec::new(),
+            status: "unread".into(),
+            created_at,
+            completed_at: None,
+            deleted_at: None,
+        };
+        let mut s = State { links: vec![link("a", 3), link("b", 2), link("c", 1)], place: Place::Tab(Tab::All), ..State::default() };
+        let tx = &mut Tx::default();
+        let order: Vec<String> = shown(&s).iter().map(|l| l.id.clone()).collect();
+        preview(&mut s, &order[1], false);
+        assert!(!on_preview_key(&mut s, &key(Key::Down, true), tx), "the small preview keeps ⌘↓");
+        preview(&mut s, &order[1], true);
+        assert!(on_preview_key(&mut s, &key(Key::Down, true), tx));
+        assert_eq!(s.preview, Some(Preview { id: order[2].clone(), full: true }));
+        assert!(on_preview_key(&mut s, &key(Key::Down, true), tx), "the last link stays");
+        assert_eq!(s.preview, Some(Preview { id: order[2].clone(), full: true }));
+        assert!(on_preview_key(&mut s, &key(Key::Up, true), tx));
+        assert!(on_preview_key(&mut s, &key(Key::Up, true), tx));
+        assert_eq!(s.preview, Some(Preview { id: order[0].clone(), full: true }));
+        assert!(!on_preview_key(&mut s, &key(Key::Down, false), tx), "↓ alone stays the page's scroll");
     }
 
     #[test]

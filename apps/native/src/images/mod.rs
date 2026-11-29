@@ -111,6 +111,8 @@ struct Inner {
     uses: u64,
     /// The pictures on screen, kept in memory whatever their age.
     shown: HashSet<Request>,
+    /// The pictures an opened picture is showing big, kept the same way.
+    held: HashSet<Request>,
     queue: HashMap<Request, Job>,
     running: HashMap<Request, (Rank, String)>,
     fill: Vec<Request>,
@@ -231,6 +233,17 @@ pub fn visible(reqs: Vec<Request>) {
     g.trim();
 }
 
+/// The pictures shown big now, which stay in memory until the next list; an empty one lets
+/// them go.
+pub fn hold(reqs: Vec<Request>) {
+    let mut g = inner();
+    if g.held.is_empty() && reqs.is_empty() {
+        return;
+    }
+    g.held = reqs.into_iter().collect();
+    g.trim();
+}
+
 /// Everything worth having ahead of time, in the order to fetch it; replaces the last list.
 pub fn prefetch(reqs: Vec<Request>) {
     let mut g = inner();
@@ -271,7 +284,9 @@ impl Inner {
             let Some(old) = self
                 .memory
                 .iter()
-                .filter(|(req, _)| !self.shown.contains(*req) && !self.queue.contains_key(*req) && !self.running.contains_key(*req))
+                .filter(|(req, _)| {
+                    !self.shown.contains(*req) && !self.held.contains(*req) && !self.queue.contains_key(*req) && !self.running.contains_key(*req)
+                })
                 .min_by_key(|(_, (_, used))| *used)
                 .map(|(req, _)| req.clone())
             else {
