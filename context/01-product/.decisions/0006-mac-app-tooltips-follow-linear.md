@@ -6,7 +6,7 @@ Status: accepted
 
 The Mac app showed AppKit's own tooltips: a long first wait, no warm state
 between neighbouring controls, nothing on keyboard focus, and shortcuts typed
-into the text ("Back  Esc"). The maintainer asked for a tooltip like Linear's,
+into the text ("Back Esc"). The maintainer asked for a tooltip like Linear's,
 where hovering a control teaches its shortcut.
 
 ## Evidence and Argument
@@ -23,11 +23,11 @@ where hovering a control teaches its shortcut.
 
 ## Options
 
-| Option                        | Tradeoff                                                      |
-| ----------------------------- | ------------------------------------------------------------- |
-| AppKit's tooltips (previous)  | Native, but no warm state, no keycaps, nothing on focus.      |
-| Rune's tooltip, our look      | One place to change; timing is Rune's machine, tested here.   |
-| Our own overlay widget        | Full control, but repeats Rune's timing, hit-testing and a11y. |
+| Option                       | Tradeoff                                                       |
+| ---------------------------- | -------------------------------------------------------------- |
+| AppKit's tooltips (previous) | Native, but no warm state, no keycaps, nothing on focus.       |
+| Rune's tooltip, our look     | One place to change; timing is Rune's machine, tested here.    |
+| Our own overlay widget       | Full control, but repeats Rune's timing, hit-testing and a11y. |
 
 ## Decision
 
