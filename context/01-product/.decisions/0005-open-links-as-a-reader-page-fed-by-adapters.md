@@ -38,11 +38,11 @@ rest of the app.
 
 ## Options
 
-| Option                                            | Tradeoff                                                                     |
-| ------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Render the original in a web view                 | Exact, but a browser inside the app, each site's own chrome, no shared look.  |
-| One reader page, per-kind adapters feeding it     | One look for every link; each kind of page needs an adapter to read well.    |
-| Keep the margin layout and special-case X in it   | Smallest change, but the overflow and the unused width stay.                 |
+| Option                                          | Tradeoff                                                                     |
+| ----------------------------------------------- | ---------------------------------------------------------------------------- |
+| Render the original in a web view               | Exact, but a browser inside the app, each site's own chrome, no shared look. |
+| One reader page, per-kind adapters feeding it   | One look for every link; each kind of page needs an adapter to read well.    |
+| Keep the margin layout and special-case X in it | Smallest change, but the overflow and the unused width stay.                 |
 
 ## Decision
 
