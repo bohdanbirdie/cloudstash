@@ -39,6 +39,7 @@ use crate::State;
 use crate::livestore::library::LinkItem;
 use crate::reader::Reading;
 use crate::shell_kit::TOOLBAR_HEIGHT;
+use crate::tooltip::{Tip, WithTip};
 
 /// The reading column's widest, and the space on each side of it.
 const COLUMN_W: f32 = 640.0;
@@ -57,7 +58,7 @@ const READING_MIN: f32 = 560.0;
 /// column, whose button rests while there isn't.
 fn bar(s: &State, link: &LinkItem, lead: f32, fits: bool, l: &Look) -> El {
     let place = place_name(s.place);
-    let button = |key: &str, glyph: &'static Icon, label: &str, help: &str, on: bool| {
+    let button = |key: &str, glyph: &'static Icon, label: &str, shortcut: &str, on: bool| {
         let b = row()
             .key(key.to_owned())
             .role("button")
@@ -66,7 +67,7 @@ fn bar(s: &State, link: &LinkItem, lead: f32, fits: bool, l: &Look) -> El {
             .center()
             .radius(8.0)
             .child(icon(glyph, 14.0).color(if on { l.fg2 } else { l.fg3.alpha(0.5) }));
-        if on { b.focusable(true).hover(l.hover).press_scale(0.96).cursor(Cursor::Pointer).help(help.to_owned()) } else { b }
+        if on { b.focusable(true).hover(l.hover).press_scale(0.96).cursor(Cursor::Pointer).tip(Tip::new(label).shortcut(shortcut)) } else { b }
     };
     let to_list = row()
         .key("page-place")
@@ -82,7 +83,7 @@ fn bar(s: &State, link: &LinkItem, lead: f32, fits: bool, l: &Look) -> El {
         .hover(l.hover)
         .press_scale(0.96)
         .cursor(Cursor::Pointer)
-        .help(format!("Back to {place}"))
+        .tip(Tip::new(format!("Back to {place}")))
         .child(icon(&BACK, 14.0).color(l.fg2))
         .child(text(place).font(font(13.5, 500.0)).color(l.fg2))
         .on_press_tx(close_preview);
@@ -94,17 +95,13 @@ fn bar(s: &State, link: &LinkItem, lead: f32, fits: bool, l: &Look) -> El {
             .gap(2.0)
             .center_y()
             .child(text(format!("{} of {}", at + 1, list.len())).font(font(12.5, 400.0).features("'tnum' 1")).color(l.fg3).mr(4.0))
-            .child(
-                button("page-previous", &UP, "Previous link", "Previous link  ⌘↑", !first)
-                    .on_press_tx(|s: &mut State, tx: &mut Tx| step_page(s, tx, -1)),
-            )
-            .child(button("page-next", &DOWN, "Next link", "Next link  ⌘↓", !last).on_press_tx(|s: &mut State, tx: &mut Tx| step_page(s, tx, 1)))
+            .child(button("page-previous", &UP, "Previous link", "⌘↑", !first).on_press_tx(|s: &mut State, tx: &mut Tx| step_page(s, tx, -1)))
+            .child(button("page-next", &DOWN, "Next link", "⌘↓", !last).on_press_tx(|s: &mut State, tx: &mut Tx| step_page(s, tx, 1)))
     });
     let url = link.url.clone();
-    let browser =
-        button("page-browser", &BROWSER, "Open in browser", "Open in browser  ⌘↵", true).on_press(move |_: &mut State| crate::open_link(&url));
+    let browser = button("page-browser", &BROWSER, "Open in browser", "⌘↵", true).on_press(move |_: &mut State| crate::open_link(&url));
     let details_name = if s.hide_details { "Show details" } else { "Hide details" };
-    let details = button("page-details", &DETAILS, details_name, details_name, fits).on_press(|s: &mut State| s.hide_details = !s.hide_details);
+    let details = button("page-details", &DETAILS, details_name, "⌘→", fits).on_press(|s: &mut State| s.hide_details = !s.hide_details);
     row()
         .key("opened-bar")
         .w_full()
@@ -161,6 +158,7 @@ fn source_line(link: &LinkItem, facts: &[String], l: &Look) -> El {
         .gap(7.0)
         .center_y()
         .cursor(Cursor::Pointer)
+        .tip(Tip::new(link.url.clone()))
         .child(super::picture::site_icon(link, 14.0, l))
         .child(text(link.domain.clone()).font(font(13.0, 400.0)).color(l.fg2).truncate().min_w(0.0).shrink())
         .on_press(move |_: &mut State| crate::open_link(&url));

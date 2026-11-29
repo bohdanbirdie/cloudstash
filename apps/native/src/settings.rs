@@ -251,6 +251,7 @@ fn view(s: &Settings, cx: &mut Cx<Settings>) -> El {
     let l = look(cx.system_dark());
     let (width, gap) = crate::theme::FOCUS_RING;
     cx.focus_ring(width, gap, crate::theme::palette(cx.system_dark()).focus);
+    crate::tooltip::install(cx);
     let nav = PAGES.iter().fold(
         col()
             .key("nav")

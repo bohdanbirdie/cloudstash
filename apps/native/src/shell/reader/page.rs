@@ -8,6 +8,7 @@ use super::{GAP, source_line};
 use crate::State;
 use crate::livestore::library::LinkItem;
 use crate::shell::{Look, WHOLE, font, kbd, picture, whole_picture};
+use crate::tooltip::{Tip, WithTip};
 
 const RADIUS: f32 = 10.0;
 
@@ -19,6 +20,7 @@ fn zooms(s: &State, url: &str, l: &Look) -> El {
         .key("page-picture")
         .role("button")
         .label("Picture")
+        .tip(Tip::new("View the picture"))
         .w_full()
         .aspect_ratio(16.0 / 9.0)
         .radius(RADIUS)

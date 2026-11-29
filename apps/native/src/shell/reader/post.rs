@@ -117,7 +117,7 @@ fn media(s: &State, post: &Post, i: usize, corners: [f32; 4], l: &Look) -> El {
         if m.gif {
             return tile;
         }
-        let full = video::button("x-video-size", &EXPAND, "Full screen").on_press({
+        let full = video::button("x-video-size", &EXPAND, "Full screen", "").on_press({
             let player = player.clone();
             move |s: &mut State| screen::open(s, &video, &player)
         });

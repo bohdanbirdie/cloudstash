@@ -77,8 +77,8 @@ Rationale:
   line saying where it is from, then what the link reads as.
 - What the library holds about the link sits in a details column beside the
   page, set apart by space with no line: its tags, when it was saved and its
-  source as named rows, then its summary. The toolbar puts the column away,
-  the app remembers that, and the column gives way when the window is too
+  source as named rows, then its summary. The toolbar or ⌘→ puts the column
+  away and brings it back, the app remembers that, and the column gives way when the window is too
   narrow for both.
 - ⌘↑ and ⌘↓ go to the link before and after it in the list, as the toolbar's
   arrows do.
@@ -194,6 +194,25 @@ says. Rationale:
   the control, in the accent (`focus` in `theme.rs`, at least 3:1 against
   every surface it sits on). It is the one ring that is not a see-through
   hairline.
+
+## Tooltips (Mac app)
+
+Every tooltip in the Mac app is one component, `apps/native/src/tooltip.rs`,
+modelled on Linear's. Rationale:
+[decision 0007](./.decisions/0007-mac-app-tooltips-follow-linear.md).
+
+- A short label, with the control's shortcut as one keycap per key after it.
+- The first tooltip shows after the pointer rests 0.5 s. While one shows, or
+  for 0.4 s after it hides, the next one shows at once.
+- A press, a key or a scroll hides it until the pointer leaves. It never takes
+  input or focus.
+- Moving keyboard focus onto a control shows its tooltip at once.
+- It opens under the control unless asked for another side, flips when there
+  is no room, and stays 8 points inside the window. It has no arrow.
+- It fades in over 120 ms and out over 80 ms; Reduce Motion shows it at once.
+- It is a popover surface (`popover` in `theme.rs`) with a see-through
+  hairline and a soft shadow; its corners are concentric with its keycaps'.
+- The menu bar icon's tooltip is the system's, which the app cannot draw.
 
 ## Plans
 

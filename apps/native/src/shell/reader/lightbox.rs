@@ -17,6 +17,7 @@ use rune_kit::image_zoom::math::{self, FIT_VIEW, ZoomBounds, ZoomView};
 use crate::State;
 use crate::images::{self, Request};
 use crate::shell::{BACK, BROWSER, CRUMB_H, DIM, FORWARD, GROW, WHOLE, font, look};
+use crate::tooltip::{Tip, WithTip};
 
 /// The picture shown big, sharper than the copy its tile shows: at most this many pixels a side.
 const SHARP: (u32, u32) = (2048, 2048);
@@ -312,20 +313,20 @@ pub fn view(s: &State, lb: &Lightbox, window: [f32; 2], bar: [f32; 4], lead: f32
     // of the stage, over a zoomed picture, so they read the same over any picture.
     let l = look(true);
     let stage = crate::theme::media().stage;
-    let button = |key: &str, label: &str, on: bool| {
+    let button = |key: &str, label: &str, shortcut: &str, on: bool| {
         let b = row().key(key.to_owned()).role("button").label(label.to_owned()).h(CRUMB_H).min_w(CRUMB_H).center().radius(8.0);
-        if on { b.focusable(true).hover(l.hover).press_scale(0.96).cursor(Cursor::Pointer).help(label.to_owned()) } else { b }
+        if on { b.focusable(true).hover(l.hover).press_scale(0.96).cursor(Cursor::Pointer).tip(Tip::new(label).shortcut(shortcut)) } else { b }
     };
     let glyph = |glyph: &'static Icon, on: bool| icon(glyph, 14.0).color(if on { l.fg } else { l.fg3.alpha(0.5) });
     let small = font(12.5, 400.0).features("'tnum' 1");
-    let level = button("viewer-level", if z.zoomed() { "Fit the picture" } else { "Show at full size" }, true)
+    let level = button("viewer-level", if z.zoomed() { "Fit the picture" } else { "Show at full size" }, if z.zoomed() { "⌘0" } else { "" }, true)
         .min_w(48.0)
         .px(8.0)
         .child(text(format!("{}%", (z.view.scale * z.fit.get() * 100.0).round() as u32)).font(small.clone()).color(l.fg))
         .on_press(|s: &mut State| s.picture_zoom.detail([0.0, 0.0]));
     let url = lb.pictures.get(at).map(|p| p.url.clone()).unwrap_or_default();
     let menu_url = url.clone();
-    let browser = button("viewer-browser", "Open the picture in the browser", true)
+    let browser = button("viewer-browser", "Open the picture in the browser", "", true)
         .child(glyph(&BROWSER, true))
         .on_press(move |_: &mut State| crate::open_link(&url));
     let bar = row()
@@ -341,17 +342,17 @@ pub fn view(s: &State, lb: &Lightbox, window: [f32; 2], bar: [f32; 4], lead: f32
         .child(browser);
     let pager = (count > 1).then(|| {
         let (first, last) = (at == 0, at + 1 == count);
-        let step_to = |key: &str, label: &str, icon: &'static Icon, on: bool, by: isize| {
-            let b = button(key, label, on).child(glyph(icon, on));
+        let step_to = |key: &str, label: &str, shortcut: &str, icon: &'static Icon, on: bool, by: isize| {
+            let b = button(key, label, shortcut, on).child(glyph(icon, on));
             if on { b.on_press(move |s: &mut State| step(s, by)) } else { b }
         };
         row().key("viewer-pager").pin(Some(0.0), None, Some(0.0), Some(0.0)).h(PAGER).fill(stage).center().child(
             row()
                 .gap(2.0)
                 .center_y()
-                .child(step_to("viewer-previous", "Previous picture", &BACK, !first, -1))
+                .child(step_to("viewer-previous", "Previous picture", "←", &BACK, !first, -1))
                 .child(text(format!("{} of {count}", at + 1)).font(small.clone()).color(l.fg).mx(8.0))
-                .child(step_to("viewer-next", "Next picture", &FORWARD, !last, 1)),
+                .child(step_to("viewer-next", "Next picture", "→", &FORWARD, !last, 1)),
         )
     });
     // The controls sit inside the stage's body, so a press between them is still the stage's.

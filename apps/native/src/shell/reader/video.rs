@@ -11,6 +11,7 @@ use crate::State;
 use crate::now_playing::Ask;
 use crate::shell::{MUTED, PAUSE, PLAY, SOUND, font};
 use crate::theme::media;
+use crate::tooltip::{Tip, WithTip};
 
 /// The bar's line and the knob at the played end of it.
 const LINE: f32 = 3.0;
@@ -119,7 +120,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 /// One of the controls' buttons.
-pub fn button(key: &str, glyph: &'static Icon, label: &str) -> El {
+pub fn button(key: &str, glyph: &'static Icon, label: &str, shortcut: &str) -> El {
     row()
         .key(key.to_owned())
         .role("button")
@@ -130,6 +131,7 @@ pub fn button(key: &str, glyph: &'static Icon, label: &str) -> El {
         .hover(media().hover)
         .press_scale(0.96)
         .cursor(Cursor::Pointer)
+        .tip(Tip::new(label).shortcut(shortcut))
         .child(icon(glyph, 14.0).color(media().on))
 }
 
@@ -143,7 +145,7 @@ pub fn controls<S: 'static>(player: &Player, scrub: Option<f64>, set_scrub: fn(&
     let at = scrub.unwrap_or_else(|| if ended { duration.unwrap_or(0.0) } else { player.time() }).clamp(0.0, duration.unwrap_or(f64::MAX));
     let done = duration.map_or(0.0, |d| (at / d) as f32).clamp(0.0, 1.0);
     let time = |t: f64| text(clock(t)).font(font(12.0, 500.0).features("'tnum' 1")).color(media().on);
-    let play = button("x-video-play", if playing { &PAUSE } else { &PLAY }, if playing { "Pause" } else { "Play" }).on_press({
+    let play = button("x-video-play", if playing { &PAUSE } else { &PLAY }, if playing { "Pause" } else { "Play" }, "Space").on_press({
         let player = player.clone();
         move |_: &mut S| toggle(&player)
     });
@@ -183,7 +185,7 @@ pub fn controls<S: 'static>(player: &Player, scrub: Option<f64>, set_scrub: fn(&
         });
     let sound = (player.has_sound() != Some(false)).then(|| {
         let muted = player.muted();
-        button("x-video-sound", if muted { &MUTED } else { &SOUND }, if muted { "Turn sound on" } else { "Turn sound off" }).on_press({
+        button("x-video-sound", if muted { &MUTED } else { &SOUND }, if muted { "Turn sound on" } else { "Turn sound off" }, "M").on_press({
             let player = player.clone();
             move |_: &mut S| player.set_muted(!player.muted())
         })

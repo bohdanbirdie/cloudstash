@@ -21,6 +21,7 @@ use crate::images::{self, Lane, Request};
 use crate::nav::{self, Place};
 use crate::search::{Evidence, Hit};
 use crate::shimmer::shimmer;
+use crate::tooltip::{Tip, WithTip};
 use crate::update::{self, Update};
 
 mod empty;
@@ -1117,10 +1118,10 @@ fn card(link: &LinkItem, hit: Option<&Hit>, now: i64, zoom: Zoom, from: Option<Z
     let meta = fly(meta_id, meta.matched_crop().enter_delay(after));
     match zoom {
         Zoom::Pictures => card
-            .help(match evidence {
+            .tip(Tip::new(match evidence {
                 Some(e) => format!("{}\n{} · {}", link.title, e.field.label(), e.text),
                 None => link.title.clone(),
-            })
+            }))
             .child(picture),
         Zoom::Titles => card.child(picture).child(words(title(13.5, 18.2, 2), 0)).child(meta),
         Zoom::Summaries => card.child(picture).child(words(title(14.5, 19.5, 2), 3)).child(meta),
@@ -1774,7 +1775,7 @@ fn on_display_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// While a link is shown: ↵ opens the preview all the way, ⌘↵ opens the link in the browser,
 /// ← and → step to the links beside it and Esc closes it; opened all the way, ⌘↑ and ⌘↓ step to
-/// them. The digits stay out of the zoom.
+/// them and ⌘→ hides or shows the details. The digits stay out of the zoom.
 fn on_preview_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some((link, full)) = previewed(s) else { return false };
     let step = |by: isize| {
@@ -1796,6 +1797,7 @@ fn on_preview_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Up | Key::Down if full && e.mods.cmd && !e.mods.alt && !e.mods.shift && !e.mods.ctrl => {
             step_page(s, tx, if e.key == Key::Up { -1 } else { 1 });
         }
+        Key::Right if full && e.mods.cmd && !e.mods.alt && !e.mods.shift && !e.mods.ctrl => s.hide_details = !s.hide_details,
         Key::Escape if !full => s.preview = None,
         Key::Text(_) if !e.mods.cmd => {}
         _ => return false,

@@ -9,6 +9,7 @@ use rune_kit::ScrollBar;
 use crate::State;
 use crate::livestore::library::LinkItem;
 use crate::shell::{BROWSER, FADE, Look, Reveal, font, now_ms, one_line, saved, scroll_bar};
+use crate::tooltip::{Tip, WithTip};
 
 pub const WIDTH: f32 = 288.0;
 /// Between the rows and the summary, and between two rows: rows sit much closer than groups.
@@ -51,6 +52,7 @@ pub fn view(link: &LinkItem, top: f32, on_scroll: impl Fn(f32) + 'static, l: &Lo
         .center_y()
         .cursor(Cursor::Pointer)
         .child(text(link.domain.clone()).font(font(13.0, 400.0).lh(22.0)).color(l.fg2).truncate().min_w(0.0).shrink())
+        .tip(Tip::new(link.url.clone()))
         .child(icon(&BROWSER, 12.0).color(l.fg3))
         .on_press(move |_: &mut State| crate::open_link(&url));
     let facts = col()

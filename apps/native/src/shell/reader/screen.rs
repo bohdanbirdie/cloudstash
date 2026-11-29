@@ -135,11 +135,12 @@ pub fn leave(s: &State) {
 }
 
 /// The video on black: a click plays and pauses it.
-fn view(s: &Screen, _: &mut Cx<Screen>) -> El {
+fn view(s: &Screen, cx: &mut Cx<Screen>) -> El {
+    crate::tooltip::install(cx);
     let whole = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     let Some(player) = &s.player else { return el().key("screen-empty") };
     let press = player.clone();
-    let leave = video::button("x-video-size", &SHRINK, "Leave full screen").on_press_tx(|_: &mut Screen, tx: &mut Tx| tx.close_window());
+    let leave = video::button("x-video-size", &SHRINK, "Leave full screen", "Esc").on_press_tx(|_: &mut Screen, tx: &mut Tx| tx.close_window());
     whole()
         .key("screen")
         .role("dialog")
