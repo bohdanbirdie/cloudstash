@@ -19,7 +19,7 @@ use crate::search::{self, Hit};
 
 const FIELD: &str = "find";
 /// The page's top and bottom padding together, which the "no matches" block evens out.
-const CLEAR_OF_PAGE: f32 = PAGE_PAD_TOP + PAGE_PAD_BOTTOM;
+pub(super) const CLEAR_OF_PAGE: f32 = PAGE_PAD_TOP + PAGE_PAD_BOTTOM;
 
 /// ⌘F: the field opens, or takes the keys again with its words selected, as a Mac app's find does.
 pub fn open(s: &mut State, tx: &mut Tx) {

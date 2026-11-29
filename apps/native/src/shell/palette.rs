@@ -9,15 +9,15 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rune::{
-    Color, Cursor, El, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Shadow, Span, Spring, SpringPair, SurfaceFit, TextEdit, Transition, Tx, col,
-    el, icon, oklcha, rich, row, text, text_input,
+    Color, Cursor, El, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Shadow, Span, Spring, SpringPair, TextEdit, Transition, Tx, col, el, icon,
+    oklcha, rich, row, text, text_input,
 };
 
-use super::{ALL, ARCHIVE, DONE, FAVICON, FEED, GRID, INBOX, Look, RESET, RETURN, SEARCH, SIGN_OUT, Zoom, font, scroll_bar, solid};
+use super::{ALL, ARCHIVE, DONE, FEED, GRID, INBOX, Look, RESET, RETURN, SEARCH, SIGN_OUT, Zoom, font, scroll_bar, solid};
 use rune_kit::ScrollBar;
 
 use crate::State;
-use crate::images::{self, Lane, Request};
+use crate::images;
 use crate::livestore::library::{LinkItem, Tab};
 use crate::nav::{Place, go};
 use crate::search::{self, Evidence, Hit};
@@ -193,15 +193,7 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 /// A favicon, or the domain's initial when there's none or it can't be loaded, with the hairline outline pictures get.
 fn favicon(link: &LinkItem, l: &Look) -> El {
     let outline = if l.dark { oklcha(1.0, 0.0, 0.0, 0.1) } else { oklcha(0.0, 0.0, 0.0, 0.1) };
-    let tile = row().size(16.0, 16.0).center().radius(4.0).fill(l.tile);
-    let tile = match link.favicon.as_deref().map(|url| Request::new(url, FAVICON, Lane::Icon)).filter(|r| !images::failed(r)) {
-        Some(req) => tile.pixels_fit(&images::picture(&req), SurfaceFit::Fill),
-        None => {
-            let initial: String = link.domain.chars().take(1).flat_map(char::to_uppercase).collect();
-            tile.child(text(initial).font(font(9.0, 600.0)).color(l.fg2))
-        }
-    };
-    tile.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(4.0).border(1.0, outline))
+    super::picture::site_icon(link, 16.0, l).child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(4.0).border(1.0, outline))
 }
 
 /// `content` with its matched letters drawn in `strong` at weight 600.
