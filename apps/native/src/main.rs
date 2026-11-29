@@ -784,6 +784,7 @@ fn main() {
                 sphere::begin();
             }),
             ("signed-in", |s| signed_in_scene(s, Tab::Inbox)),
+            ("empty", |s| signed_in_scene(s, Tab::Archive)),
             ("still-filling", |s| {
                 signed_in_scene(s, Tab::Inbox);
                 s.filling = true;

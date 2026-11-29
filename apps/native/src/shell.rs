@@ -23,6 +23,7 @@ use crate::search::{Evidence, Hit};
 use crate::shimmer::shimmer;
 use crate::update::{self, Update};
 
+mod empty;
 mod find;
 mod palette;
 mod picture;
@@ -1366,17 +1367,14 @@ fn grid(s: &State, columns: usize, dark: bool) -> El {
 }
 
 fn page(s: &State, cx: &mut Cx<State>, dark: bool, l: &Look) -> El {
-    let missed = || find::empty(s, place_name(s.place), cx.layout_with("viewport", |r| r[3]).unwrap_or(600.0), l);
+    let height = cx.layout_with("viewport", |r| r[3]).unwrap_or(600.0);
     let body = if shown(s).is_empty() {
-        if let Some(missed) = missed() {
+        if let Some(missed) = find::empty(s, place_name(s.place), height, l) {
             missed
+        } else if matches!(s.place, Place::Space(_)) || (s.sync == Sync::Online && !s.filling) {
+            empty::page(place_name(s.place), height, l)
         } else {
-            let empty = if matches!(s.place, Place::Space(_)) || (s.sync == Sync::Online && !s.filling) {
-                "Nothing here yet."
-            } else {
-                "Loading your library…"
-            };
-            text(empty).key("empty").font(font(13.0, 400.0)).color(l.fg3)
+            text("Loading your library…").key("empty").font(font(13.0, 400.0)).color(l.fg3)
         }
     } else {
         let zoom = s.zoom;

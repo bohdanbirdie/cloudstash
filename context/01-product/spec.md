@@ -60,6 +60,12 @@ for a screen full of them. A picture that won't load is not asked for again
 until the next day. Rationale:
 [decision 0005](./.decisions/0005-a-missing-picture-shows-the-site-mark.md).
 
+A page in the Mac app with no links shows one empty grid card at its real size,
+its picture's place dashed, over "No links in {page}". It is built from the
+page's name alone, so pages that are renamed or added later need nothing of
+their own. A search that matches nothing keeps its own empty page in the same
+style.
+
 ## Search and Organization
 
 Search executes against local SQLite and requires every query word to match at
