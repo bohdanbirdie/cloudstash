@@ -4,12 +4,13 @@
 
 use std::time::Duration;
 
-use rune::{Color, Cursor, Curve, Drag, Easing, El, Icon, Key, KeyEvent, Phase, Player, PlayerState, Tx, el, icon, oklcha, row, text};
+use rune::{Cursor, Curve, Drag, Easing, El, Icon, Key, KeyEvent, Phase, Player, PlayerState, Tx, el, icon, row, text};
 
 use super::screen;
 use crate::State;
 use crate::now_playing::Ask;
 use crate::shell::{MUTED, PAUSE, PLAY, SOUND, font};
+use crate::theme::media;
 
 /// The bar's line and the knob at the played end of it.
 const LINE: f32 = 3.0;
@@ -126,10 +127,10 @@ pub fn button(key: &str, glyph: &'static Icon, label: &str) -> El {
         .size(BUTTON, BUTTON)
         .center()
         .radius(8.0)
-        .hover(oklcha(1.0, 0.0, 0.0, 0.16))
+        .hover(media().hover)
         .press_scale(0.96)
         .cursor(Cursor::Pointer)
-        .child(icon(glyph, 14.0).color(Color::WHITE))
+        .child(icon(glyph, 14.0).color(media().on))
 }
 
 /// The controls along the video's bottom edge, over a shade so they read on any picture.
@@ -141,7 +142,7 @@ pub fn controls<S: 'static>(player: &Player, scrub: Option<f64>, set_scrub: fn(&
     let playing = player.is_playing() && !ended;
     let at = scrub.unwrap_or_else(|| if ended { duration.unwrap_or(0.0) } else { player.time() }).clamp(0.0, duration.unwrap_or(f64::MAX));
     let done = duration.map_or(0.0, |d| (at / d) as f32).clamp(0.0, 1.0);
-    let time = |t: f64| text(clock(t)).font(font(12.0, 500.0).features("'tnum' 1")).color(Color::WHITE);
+    let time = |t: f64| text(clock(t)).font(font(12.0, 500.0).features("'tnum' 1")).color(media().on);
     let play = button("x-video-play", if playing { &PAUSE } else { &PLAY }, if playing { "Pause" } else { "Play" }).on_press({
         let player = player.clone();
         move |_: &mut S| toggle(&player)
@@ -155,9 +156,9 @@ pub fn controls<S: 'static>(player: &Player, scrub: Option<f64>, set_scrub: fn(&
         .h(BUTTON)
         .center_y()
         .cursor(Cursor::Pointer)
-        .child(el().grow(done.max(0.0001)).h(LINE).radius(LINE / 2.0).fill(Color::WHITE))
-        .child(el().size(KNOB, KNOB).radius(KNOB / 2.0).fill(Color::WHITE))
-        .child(el().grow((1.0 - done).max(0.0001)).h(LINE).radius(LINE / 2.0).fill(oklcha(1.0, 0.0, 0.0, 0.35)))
+        .child(el().grow(done.max(0.0001)).h(LINE).radius(LINE / 2.0).fill(media().on))
+        .child(el().size(KNOB, KNOB).radius(KNOB / 2.0).fill(media().on))
+        .child(el().grow((1.0 - done).max(0.0001)).h(LINE).radius(LINE / 2.0).fill(media().track))
         .on_drag({
             let player = player.clone();
             move |s: &mut S, d: &mut Drag, _: &mut Tx| {
@@ -196,7 +197,7 @@ pub fn controls<S: 'static>(player: &Player, scrub: Option<f64>, set_scrub: fn(&
         .px(edge)
         .gap(6.0)
         .center_y()
-        .gradient(oklcha(0.0, 0.0, 0.0, 0.0), oklcha(0.0, 0.0, 0.0, 0.6))
+        .gradient(media().shade.alpha(0.0), media().shade)
         .group_opacity(if playing && scrub.is_none() { 0.0 } else { 1.0 }, 1.0)
         .group_motion(fade, fade)
         .instant_changes()

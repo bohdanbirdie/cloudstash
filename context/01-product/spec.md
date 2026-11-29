@@ -142,6 +142,9 @@ follows [decision 0003](./.decisions/0003-use-a-ball-of-dots-in-a-well-as-logo.m
 - Red is only for destructive actions and errors.
 - Green and amber appear only for a real status, with an icon and words. The
   text stays grey.
+- Over pictures and video, controls are white on a dark shade or stage, the
+  same in both themes, so they read over any picture (the Mac app's `media`
+  tokens).
 - Space colours and saved links' pictures are the user's content and stay
   colourful. A Space colour is a rounded square, and every Space hue has the
   same lightness.

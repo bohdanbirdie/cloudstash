@@ -4,8 +4,8 @@
 //! to, and hands the place back when it closes: Esc, F or the button.
 
 use rune::{
-    App, AppHandle, AppSpec, Color, Cx, DisplayTarget, El, FontSmoothing, Key, KeyEvent, MacWindowOptions, OverlayPlacement, Player, SurfaceFit,
-    Transition, Tx, WindowHandle, WindowOptions, WindowSpec, el,
+    App, AppHandle, AppSpec, Cx, DisplayTarget, El, FontSmoothing, Key, KeyEvent, MacWindowOptions, OverlayPlacement, Player, SurfaceFit, Transition,
+    Tx, WindowHandle, WindowOptions, WindowSpec, el,
 };
 
 use super::video;
@@ -140,7 +140,7 @@ fn view(s: &Screen, _: &mut Cx<Screen>) -> El {
         .key("screen")
         .role("dialog")
         .label("Video")
-        .fill(Color::BLACK)
+        .fill(crate::theme::media().letterbox)
         .transition(Transition::opacity().springs(DIM))
         .hover_group()
         .on_press(move |_: &mut Screen| video::toggle(&press))

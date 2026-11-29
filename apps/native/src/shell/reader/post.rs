@@ -1,7 +1,7 @@
 //! An X post, laid out as x.com lays out a post's page in the app's own type and colours: who
 //! wrote it, the text, the media, the link preview and the quoted post. No counts.
 
-use rune::{Color, Cursor, El, Span, SurfaceFit, col, el, icon, oklcha, rich, row, text};
+use rune::{Cursor, El, Span, SurfaceFit, col, el, icon, rich, row, text};
 
 use super::lightbox::{self, Picture};
 use super::{GAP, screen, source_line, video};
@@ -10,6 +10,7 @@ use crate::images::{self, Lane, Request};
 use crate::livestore::library::LinkItem;
 use crate::reader::x::{Card, Post};
 use crate::shell::{AVATAR, EXPAND, Look, PLAY, VERIFIED, WHOLE, font};
+use crate::theme;
 
 /// The corners of the post's media, its link preview and its quoted post.
 const RADIUS: f32 = 14.0;
@@ -41,9 +42,9 @@ fn play(size: f32) -> El {
             .size(size, size)
             .center()
             .radius(size / 2.0)
-            .fill(oklcha(0.0, 0.0, 0.0, 0.55))
-            .border(1.0, oklcha(1.0, 0.0, 0.0, 0.28))
-            .child(icon(&PLAY, size * 0.42).color(Color::WHITE)),
+            .fill(theme::media().play)
+            .border(1.0, theme::media().play_ring)
+            .child(icon(&PLAY, size * 0.42).color(theme::media().on)),
     )
 }
 
@@ -109,7 +110,7 @@ fn media(s: &State, post: &Post, i: usize, corners: [f32; 4], l: &Look) -> El {
         if s.x_theatre || s.lightbox.is_some() {
             return tile.pixels_fit(&still(), SurfaceFit::Fill);
         }
-        let tile = tile.fill(Color::BLACK).clip_corners(corners).video(player, SurfaceFit::Fit).hover_group().on_press({
+        let tile = tile.fill(theme::media().letterbox).clip_corners(corners).video(player, SurfaceFit::Fit).hover_group().on_press({
             let player = player.clone();
             move |_: &mut State| video::toggle(&player)
         });

@@ -10,7 +10,7 @@ use std::cell::Cell;
 
 use rune::{
     ClipboardContent, ClipboardImage, Cursor, Drag, El, GesturePhase, Icon, Key, KeyEvent, MagnifyEvent, Phase, PointerPress, PopupItem, PopupMenu,
-    Spring, SurfaceFit, Transition, Tx, WheelEvent, el, icon, oklcha, row, text,
+    Spring, SurfaceFit, Transition, Tx, WheelEvent, el, icon, row, text,
 };
 use rune_kit::image_zoom::math::{self, FIT_VIEW, ZoomBounds, ZoomView};
 
@@ -311,7 +311,7 @@ pub fn view(s: &State, lb: &Lightbox, window: [f32; 2], bar: [f32; 4], lead: f32
     // browser at its far end; Esc or a click beside the picture is the way back. It and the pager are bands
     // of the stage, over a zoomed picture, so they read the same over any picture.
     let l = look(true);
-    let stage = oklcha(0.1, 0.0, 0.0, 1.0);
+    let stage = crate::theme::media().stage;
     let button = |key: &str, label: &str, on: bool| {
         let b = row().key(key.to_owned()).role("button").label(label.to_owned()).h(CRUMB_H).min_w(CRUMB_H).center().radius(8.0);
         if on { b.focusable(true).hover(l.hover).press_scale(0.96).cursor(Cursor::Pointer).help(label.to_owned()) } else { b }
