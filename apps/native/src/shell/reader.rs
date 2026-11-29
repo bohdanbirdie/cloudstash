@@ -21,7 +21,6 @@ use rune_kit::ScrollBar;
 pub use lightbox::{Lightbox, Picture, PictureZoom};
 pub(super) use screen::leave as leave_screen;
 pub use screen::{Link as ScreenLink, link as screen_link, window as screen_window};
-pub(super) use video::media_key;
 pub use video::poll as poll_video;
 pub use worst::VIDEO as WORST_VIDEO;
 

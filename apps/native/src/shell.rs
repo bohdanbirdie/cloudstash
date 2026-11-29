@@ -1815,9 +1815,6 @@ pub fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if !matches!(s.phase, Phase::SignedIn(_)) {
         return false;
     }
-    if reader::media_key(s, e) {
-        return true;
-    }
     if s.x_theatre && e.key == Key::Escape {
         reader::leave_screen(s);
         return true;

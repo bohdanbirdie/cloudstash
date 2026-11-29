@@ -93,8 +93,10 @@ Rationale:
 - A post's video plays in place under the app's own controls (play, a bar to
   drag, the time, the sound, full screen), which show under the pointer and
   while it is paused. Full screen plays it in a window of its own that fills
-  the screen; the app's window stays as it is. Videos are streamed, never
-  saved.
+  the screen; the app's window stays as it is. While a video is open the app
+  is what macOS has as now playing, so the keyboard's play key is the video's
+  and no other app's; leaving the link gives the key back. Videos are
+  streamed, never saved.
 - Adapters read the original when a link is first opened in a run and keep it
   in memory. Nothing they read is saved or synced.
 - Changing the open link swaps the page at once, with no motion. The toolbar's

@@ -70,6 +70,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
   "registry",
   "std",
 ] }
+# The playing video as macOS's "now playing" (src/now_playing.rs), without unsafe code of ours.
+souvlaki = { version = "0.9.3", default-features = false }
 
 # rune vendors patched crates; a dependency's [patch] does not reach us, so repeat it.
 [patch.crates-io]

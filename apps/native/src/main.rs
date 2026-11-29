@@ -18,6 +18,7 @@ mod log;
 mod login_item;
 mod menu_bar;
 mod nav;
+mod now_playing;
 mod reader;
 mod search;
 mod settings;
@@ -121,6 +122,8 @@ pub(crate) struct State {
     x_video: Option<(String, rune::Player)>,
     /// The link that video is in: it stops when another link is opened or this one closes.
     x_video_link: String,
+    /// That video, as macOS knows it, so the keyboard's play key reaches it.
+    now_playing: now_playing::NowPlaying,
     /// Where that video's bar is being dragged to, in seconds.
     x_scrub: Option<f64>,
     /// The video's time and state as its controls last drew them.
@@ -1003,7 +1006,6 @@ fn main() {
     })
     .chrome(Chrome { full_size_content: true, traffic_lights: Some((21.0, 21.0)), drag_regions: true })
     .tab_visits_controls(true)
-    .media_keys()
     .font_smoothing(FontSmoothing::Off)
     .on_frame_encoded({
         if flavor::DEV {

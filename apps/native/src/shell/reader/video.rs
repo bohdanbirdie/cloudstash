@@ -4,9 +4,11 @@
 
 use std::time::Duration;
 
-use rune::{Color, Cursor, Curve, Drag, Easing, El, Icon, Key, KeyEvent, MediaKey, Phase, Player, PlayerState, Tx, el, icon, oklcha, row, text};
+use rune::{Color, Cursor, Curve, Drag, Easing, El, Icon, Key, KeyEvent, Phase, Player, PlayerState, Tx, el, icon, oklcha, row, text};
 
+use super::screen;
 use crate::State;
+use crate::now_playing::Ask;
 use crate::shell::{MUTED, PAUSE, PLAY, SOUND, font};
 
 /// The bar's line and the knob at the played end of it.
@@ -26,13 +28,19 @@ pub fn toggle(player: &Player) {
     if player.is_playing() && player.state() != PlayerState::Ended { player.pause() } else { player.play() }
 }
 
-/// The keys a video takes while it has the keyboard: Space and the keyboard's own play and
-/// pause key play and pause, ← and → move five seconds and M turns the sound off and on.
+/// What the system asks of a video: the keyboard's play and pause key, mostly.
+pub fn ask(player: &Player, ask: Ask) {
+    match ask {
+        Ask::Play => player.play(),
+        Ask::Pause => player.pause(),
+        Ask::Toggle => toggle(player),
+    }
+}
+
+/// The keys a video takes while it has the keyboard: Space plays and pauses, ← and → move five
+/// seconds and M turns the sound off and on.
 pub fn key(player: &Player, e: &KeyEvent) -> bool {
     match &e.key {
-        Key::Media(MediaKey::PlayPause) => toggle(player),
-        Key::Media(MediaKey::Play) => player.play(),
-        Key::Media(MediaKey::Pause | MediaKey::Stop) => player.pause(),
         Key::Text(t) if t == " " => toggle(player),
         Key::Text(t) if t == "m" => player.set_muted(!player.muted()),
         Key::Left => player.seek((player.time() - 5.0).max(0.0)),
@@ -63,11 +71,29 @@ pub fn moved(player: &Player, seen: &mut (f64, u8), tx: &mut Tx) -> bool {
     changed
 }
 
-/// The keyboard's play and pause key, for the post's video while its link is open; a GIF
-/// isn't one to pause.
-pub fn media_key(s: &State, e: &KeyEvent) -> bool {
-    let Some((_, player)) = s.x_video.as_ref().filter(|(_, p)| !p.looping()) else { return false };
-    matches!(e.key, Key::Media(_)) && !s.x_theatre && key(player, e)
+/// Starts the post's video at `url`, in place of any other, and tells macOS it is the one
+/// playing so the keyboard's play key is its. A GIF loops silently and isn't one to pause.
+pub fn start(s: &mut State, url: &str, gif: bool) {
+    if let Some((_, old)) = &s.x_video {
+        old.pause();
+    }
+    let player = Player::url(url.to_owned());
+    player.set_looping(gif);
+    player.set_muted(gif);
+    player.play();
+    s.x_scrub = None;
+    s.x_video = Some((url.to_owned(), player));
+    s.x_video_link = s.preview.as_ref().map(|p| p.id.clone()).unwrap_or_default();
+    s.now_playing.clear();
+    let (Some(ui), false) = (s.backend.as_ref().map(|b| b.ui.clone()), gif) else { return };
+    let title = crate::shell::previewed(s).map(|(link, _)| link.title.clone()).unwrap_or_default();
+    s.now_playing.show(&title, move |asked| {
+        ui.update(move |s, _| match (&s.x_video, s.x_theatre) {
+            (Some(_), true) => screen::ask(s, asked),
+            (Some((_, player)), false) => ask(player, asked),
+            (None, _) => {}
+        });
+    });
 }
 
 /// Redraws the post's video controls as it plays. A GIF has none, and neither does a video
@@ -78,7 +104,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if let Some((_, player)) = s.x_video.take() {
             player.pause();
         }
+        s.now_playing.clear();
         return true;
+    }
+    if let Some((_, player)) = &s.x_video {
+        // Over the whole screen the other window's copy plays; this one rests.
+        let playing = s.x_theatre || (player.is_playing() && player.state() != PlayerState::Ended);
+        s.now_playing.playing(playing);
     }
     let Some((_, player)) = s.x_video.as_ref().filter(|(_, p)| !p.looping() && !s.x_theatre) else { return false };
     let player = player.clone();

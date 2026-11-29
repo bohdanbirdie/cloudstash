@@ -123,18 +123,7 @@ fn media(s: &State, post: &Post, i: usize, corners: [f32; 4], l: &Look) -> El {
         return tile.child(video::controls(player, s.x_scrub, |s: &mut State, to| s.x_scrub = to, full, 8.0));
     }
     let gif = m.gif;
-    tile.pixels_fit(&still(), SurfaceFit::Fill).child(play(56.0)).on_press(move |s: &mut State| {
-        if let Some((_, old)) = &s.x_video {
-            old.pause();
-        }
-        let player = rune::Player::url(video.clone());
-        player.set_looping(gif);
-        player.set_muted(gif);
-        player.play();
-        s.x_scrub = None;
-        s.x_video = Some((video.clone(), player));
-        s.x_video_link = s.preview.as_ref().map(|p| p.id.clone()).unwrap_or_default();
-    })
+    tile.pixels_fit(&still(), SurfaceFit::Fill).child(play(56.0)).on_press(move |s: &mut State| video::start(s, &video, gif))
 }
 
 /// The post's media as X tiles it, inside the column so nothing scrolls sideways: one at its own

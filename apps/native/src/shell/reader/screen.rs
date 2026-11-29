@@ -50,7 +50,7 @@ pub fn window(fonts: &'static [&'static [u8]], families: &'static str) -> Window
         min_size: Some((0.0, 0.0)),
         ..WindowOptions::default()
     };
-    WindowSpec::from_app("video", App::new(spec).media_keys().on_close(closed))
+    WindowSpec::from_app("video", App::new(spec).on_close(closed))
         .font_smoothing(FontSmoothing::Off)
         .configured_options(options.macos(MacWindowOptions::default().level(LEVEL).shadow(false)))
 }
@@ -110,6 +110,17 @@ fn key(s: &mut Screen, e: &KeyEvent, tx: &mut Tx) -> bool {
         _ => return s.player.as_ref().is_some_and(|player| video::key(player, e)),
     }
     true
+}
+
+/// What the system asks of the video while this window plays it.
+pub fn ask(s: &State, asked: crate::now_playing::Ask) {
+    if let Some(link) = &s.screen {
+        link.ui.update(move |s, _| {
+            if let Some(player) = &s.player {
+                video::ask(player, asked);
+            }
+        });
+    }
 }
 
 /// Leaves full screen from the main window, for when it has the keyboard.
