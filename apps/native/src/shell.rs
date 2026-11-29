@@ -264,7 +264,7 @@ fn look(dark: bool) -> Look {
             shadow: t.shadow,
             scrim: oklcha(0.0, 0.0, 0.0, 0.3),
             tile: oklch(0.235, 0.0, 0.0),
-            mark: oklcha(1.0, 0.0, 0.0, 0.06),
+            mark: t.mark,
             ring: oklcha(1.0, 0.0, 0.0, 0.08),
             dark: true,
         }
@@ -286,7 +286,7 @@ fn look(dark: bool) -> Look {
             shadow: t.shadow,
             scrim: oklcha(0.0, 0.0, 0.0, 0.06),
             tile: oklch(0.965, 0.0, 0.0),
-            mark: oklcha(0.0, 0.0, 0.0, 0.05),
+            mark: t.mark,
             ring: oklcha(0.0, 0.0, 0.0, 0.08),
             dark: false,
         }
