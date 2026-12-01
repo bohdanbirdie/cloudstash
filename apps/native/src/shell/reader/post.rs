@@ -265,6 +265,7 @@ fn quote(s: &State, q: &Post, l: &Look) -> El {
         .hover(l.hover)
         .child(head)
         .children((!q.text.is_empty()).then(|| body(q, 15.0, 21.0, l)))
+        .children(q.article.as_ref().map(|a| text(a.title.clone()).font(font(15.0, 600.0).lh(21.0)).color(l.fg).wrap()))
         .children(picture)
         .child(ring(RADIUS, l))
         .on_press(open_url(q.url.clone()))
