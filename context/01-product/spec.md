@@ -81,7 +81,7 @@ Rationale:
   away and brings it back, the app remembers that, and the column gives way when the window is too
   narrow for both.
 - ⌘↑ and ⌘↓, or ⇧↑ and ⇧↓, go to the link before and after it in the list, as
-  the toolbar's arrows do.
+  the toolbar's arrows do. The toolbar's link button or ⇧⌘C copies the link.
 - An adapter decides what a link reads as. An X post reads as the post: its
   author, its whole text, media, link preview and quoted post, with no counts.
   A post that shares an X article shows the article: its cover, title and

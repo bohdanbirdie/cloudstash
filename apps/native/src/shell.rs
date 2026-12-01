@@ -219,6 +219,10 @@ static BACK: Icon = glyph!("cs-back", r#"<path d="m10 4-4 4 4 4"/>"#);
 static BROWSER: Icon =
     glyph!("cs-browser", r#"<path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5"/><path d="M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/>"#);
 /// The opened link's details column, in its toolbar.
+static LINK: Icon = glyph!(
+    "cs-link",
+    r#"<path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.5.5"/><path d="M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.5-.5"/>"#
+);
 static DETAILS: Icon = glyph!("cs-details", r#"<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M10 3v10"/>"#);
 static SIGN_OUT: Icon = glyph!("cs-sign-out", r#"<path d="M6 13.5H3.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1H6"/><path d="m10 11 3-3-3-3M13 8H6"/>"#);
 static RESET: Icon = glyph!("cs-reset", r#"<path d="M3 8a5 5 0 1 0 1.5-3.5"/><path d="M3 2.5v3h3"/>"#);
@@ -1776,10 +1780,14 @@ fn on_display_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// While a link is shown: ↵ opens the preview all the way, ⌘↵ opens the link in the browser,
 /// ← and → step to the links beside it and Esc closes it; opened all the way, ⌘↑ and ⌘↓ step to
-/// them and ⌘→ hides or shows the details, and so do the same arrows with ⇧ in place of ⌘. The
-/// digits stay out of the zoom.
+/// them and ⌘→ hides or shows the details, and so do the same arrows with ⇧ in place of ⌘. ⇧⌘C
+/// copies the link. The digits stay out of the zoom.
 fn on_preview_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some((link, full)) = previewed(s) else { return false };
+    if pressed(e, tx, "mod+shift+c") {
+        tx.copy(link.url.clone());
+        return true;
+    }
     let one_of_cmd_shift = e.mods.cmd != e.mods.shift && !e.mods.alt && !e.mods.ctrl;
     let step = |by: isize| {
         let list = shown(s);

@@ -32,8 +32,8 @@ pub(super) fn viewer(s: &State, window: [f32; 2], bar: [f32; 4], lead: f32) -> O
 }
 
 use super::{
-    BACK, BROWSER, CLOSE, CRUMB_H, DETAILS, DOWN, FADE, GROW, Look, OPENING, Reveal, UP, close_preview, divider_opacity, font, grown, kit, one_line,
-    place_name, scroll_bar, shown, solid, step_page,
+    BACK, BROWSER, CLOSE, CRUMB_H, DETAILS, DOWN, FADE, GROW, LINK, Look, OPENING, Reveal, UP, close_preview, divider_opacity, font, grown, kit,
+    one_line, place_name, scroll_bar, shown, solid, step_page,
 };
 use crate::State;
 use crate::livestore::library::LinkItem;
@@ -54,7 +54,7 @@ const READING_MIN: f32 = 560.0;
 
 /// The toolbar while a link is open all the way: back and forward, the way back to the list in
 /// the title's place, so it moves as the title does when the sidebar opens or closes, the link's
-/// place in the list, and the page's two actions. `fits` is whether there's room for the details
+/// place in the list, and the page's three actions. `fits` is whether there's room for the details
 /// column, whose button rests while there isn't.
 fn bar(s: &State, link: &LinkItem, lead: f32, fits: bool, l: &Look) -> El {
     let place = place_name(s.place);
@@ -100,6 +100,8 @@ fn bar(s: &State, link: &LinkItem, lead: f32, fits: bool, l: &Look) -> El {
     });
     let url = link.url.clone();
     let browser = button("page-browser", &BROWSER, "Open in browser", "⌘↵", true).on_press(move |_: &mut State| crate::open_link(&url));
+    let url = link.url.clone();
+    let copy = button("page-copy", &LINK, "Copy link", "⇧⌘C", true).on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(url.clone()));
     let details_name = if s.hide_details { "Show details" } else { "Hide details" };
     let details = button("page-details", &DETAILS, details_name, "⌘→", fits).on_press(|s: &mut State| s.hide_details = !s.hide_details);
     row()
@@ -116,7 +118,8 @@ fn bar(s: &State, link: &LinkItem, lead: f32, fits: bool, l: &Look) -> El {
         .child(text(one_line(&link.title)).font(font(13.5, 500.0)).color(l.fg).truncate().min_w(0.0).shrink().px(6.0))
         .child(el().grow(1.0))
         .children(position)
-        .child(browser.ml(10.0))
+        .child(copy.ml(10.0))
+        .child(browser)
         .child(details)
 }
 
