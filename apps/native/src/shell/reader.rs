@@ -200,7 +200,7 @@ pub(super) fn opened(s: &State, link: &LinkItem, lead: f32, width: Option<f32>, 
     let fits = width.is_none_or(|w| w - side::WIDTH >= READING_MIN);
     let side = (!s.hide_details && fits).then(|| {
         let id = link.id.clone();
-        side::view(link, TOP, move |offset| scrolled(&id, 1, offset), l)
+        side::view(link, TOP, move |offset| scrolled(&id, 1, offset), l).transition(Transition::asymmetric(Transition::opacity(), Transition::none()))
     });
     scrolled(&link.id, 1, if side.is_some() { SCROLLED.with_borrow(|(open, offsets)| if *open == link.id { offsets[1] } else { 0.0 }) } else { 0.0 });
     let k = kit(l.dark);
