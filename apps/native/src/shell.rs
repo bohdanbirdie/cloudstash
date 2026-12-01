@@ -1654,6 +1654,7 @@ fn scroll_bar(reveal: Reveal, l: &Look) -> ScrollBarStyle {
 }
 
 pub fn view(s: &State, account: &Account, cx: &mut Cx<State>) -> El {
+    images::building();
     let dark = cx.system_dark();
     let l = look(dark);
     let shell = SplitView::new(page(s, cx, dark, &l))
