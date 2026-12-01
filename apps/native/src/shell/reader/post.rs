@@ -250,10 +250,10 @@ fn quote(s: &State, q: &Post, l: &Look) -> El {
     let head = row().w_full().gap(8.0).center_y().child(avatar(q.author.avatar.as_deref(), 22.0, l)).child(byline(q, 14.0, true, l));
     let picture = q.media.first().map(|m| {
         let radius = RADIUS - QUOTE_PAD;
-        let tile = el().w_full().h(220.0).radius(radius).fill(l.tile);
         if m.video.is_some() {
-            return tile.clip_rounded(radius).pixels_fit(&images::picture(&Request::whole(&m.image, WHOLE)), SurfaceFit::Fill).child(play(44.0));
+            return media(s, q, 0, [radius; 4], l).w_full().h(220.0);
         }
+        let tile = el().w_full().h(220.0).radius(radius).fill(l.tile);
         zooms(s, tile, "x-quote-picture", &m.image, m.size, [radius; 4])
     });
     col()
