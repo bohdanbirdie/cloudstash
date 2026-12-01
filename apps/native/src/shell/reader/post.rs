@@ -149,13 +149,19 @@ fn gallery(s: &State, post: &Post, l: &Look) -> Option<El> {
 /// `tile` showing the one picture at `url`, which a click opens over the window and a right
 /// click offers to copy.
 fn zooms(s: &State, tile: El, key: &str, url: &str, size: (u32, u32), corners: [f32; 4]) -> El {
-    let pictures = vec![Picture { url: url.to_owned(), size }];
+    zooms_among(s, tile, key, vec![Picture { url: url.to_owned(), size }], 0, corners)
+}
+
+/// `tile` showing `pictures[at]`, which a click opens over the window among the others, to
+/// step through them all.
+fn zooms_among(s: &State, tile: El, key: &str, pictures: Vec<Picture>, at: usize, corners: [f32; 4]) -> El {
+    let url = pictures[at].url.clone();
     let tile = tile
         .key(key.to_owned())
         .cursor(Cursor::ZoomIn)
-        .children(lightbox::still(s, format!("{key}-still"), url, corners))
-        .on_press(move |s: &mut State| lightbox::open(s, pictures.clone(), 0));
-    lightbox::menu(tile, url)
+        .children(lightbox::still(s, format!("{key}-still"), &url, corners))
+        .on_press(move |s: &mut State| lightbox::open(s, pictures.clone(), at));
+    lightbox::menu(tile, &url)
 }
 
 /// The link preview X shows under a post: the picture, the site and the title.
@@ -207,14 +213,27 @@ fn prose(text: &str, marks: &[(std::ops::Range<usize>, Mark)], size: f32, weight
         .on_link(|_: &mut State, href: &str, _: &mut rune::Tx| crate::open_link(href))
 }
 
-/// An X article the post shares, as X lays it out: the cover, the title, then its blocks.
+/// An X article the post shares, as X lays it out: the cover, the title, then its blocks. Its
+/// pictures open over the window together, so the viewer steps through all of them.
 fn article(s: &State, a: &Article, l: &Look) -> El {
-    let picture = |i: usize, url: &str, size: (u32, u32)| {
+    let pictures: Vec<Picture> = a
+        .cover
+        .iter()
+        .cloned()
+        .chain(a.blocks.iter().filter_map(|b| match b {
+            Block::Picture(url, size) => Some((url.clone(), *size)),
+            _ => None,
+        }))
+        .map(|(url, size)| Picture { url, size })
+        .collect();
+    let picture = |url: &str| {
+        let at = pictures.iter().position(|p| p.url == url).unwrap_or(0);
+        let size = pictures[at].size;
         let tile = el().w_full().aspect_ratio(if size.1 == 0 { 16.0 / 9.0 } else { size.0 as f32 / size.1 as f32 }).radius(RADIUS).fill(l.tile);
-        zooms(s, tile, &format!("x-article-picture-{i}"), url, size, [RADIUS; 4]).child(ring(RADIUS, l))
+        zooms_among(s, tile, &format!("x-article-picture-{at}"), pictures.clone(), at, [RADIUS; 4]).child(ring(RADIUS, l))
     };
-    let blocks = a.blocks.iter().enumerate().map(|(i, b)| match b {
-        Block::Picture(url, size) => picture(i, url, *size),
+    let blocks = a.blocks.iter().map(|b| match b {
+        Block::Picture(url, _) => picture(url),
         Block::Code(code) => col().w_full().padding(14.0).radius(10.0).fill(l.hover).child(
             rich(code.clone(), vec![Span::new(0, code.len()).mono()]).font(font(13.5, 400.0).lh(20.0)).color(l.fg).wrap_anywhere().selectable(true),
         ),
@@ -240,7 +259,7 @@ fn article(s: &State, a: &Article, l: &Look) -> El {
     col()
         .w_full()
         .gap(GAP)
-        .children(a.cover.as_ref().map(|(url, size)| picture(usize::MAX, url, *size)))
+        .children(a.cover.as_ref().map(|(url, _)| picture(url)))
         .child(text(a.title.clone()).font(font(26.0, 700.0).lh(32.0)).color(l.fg).wrap().selectable(true))
         .children(blocks)
 }
