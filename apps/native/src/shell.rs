@@ -1775,9 +1775,11 @@ fn on_display_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// While a link is shown: ↵ opens the preview all the way, ⌘↵ opens the link in the browser,
 /// ← and → step to the links beside it and Esc closes it; opened all the way, ⌘↑ and ⌘↓ step to
-/// them and ⌘→ hides or shows the details. The digits stay out of the zoom.
+/// them and ⌘→ hides or shows the details, and so do the same arrows with ⇧ in place of ⌘. The
+/// digits stay out of the zoom.
 fn on_preview_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some((link, full)) = previewed(s) else { return false };
+    let one_of_cmd_shift = e.mods.cmd != e.mods.shift && !e.mods.alt && !e.mods.ctrl;
     let step = |by: isize| {
         let list = shown(s);
         let at = list.iter().position(|x| x.id == link.id)? as isize + by;
@@ -1794,10 +1796,10 @@ fn on_preview_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
                 s.preview = Some(Preview { id, full });
             }
         }
-        Key::Up | Key::Down if full && e.mods.cmd && !e.mods.alt && !e.mods.shift && !e.mods.ctrl => {
+        Key::Up | Key::Down if full && one_of_cmd_shift => {
             step_page(s, tx, if e.key == Key::Up { -1 } else { 1 });
         }
-        Key::Right if full && e.mods.cmd && !e.mods.alt && !e.mods.shift && !e.mods.ctrl => s.hide_details = !s.hide_details,
+        Key::Right if full && one_of_cmd_shift => s.hide_details = !s.hide_details,
         Key::Escape if !full => s.preview = None,
         Key::Text(_) if !e.mods.cmd => {}
         _ => return false,
@@ -1979,6 +1981,13 @@ mod tests {
         assert!(on_preview_key(&mut s, &key(Key::Up, true), tx));
         assert_eq!(s.preview, Some(Preview { id: order[0].clone(), full: true }));
         assert!(!on_preview_key(&mut s, &key(Key::Down, false), tx), "↓ alone stays the page's scroll");
+        let shift = |key: Key, cmd: bool| KeyEvent { key, mods: rune::Mods { shift: true, cmd, ..rune::Mods::default() } };
+        assert!(on_preview_key(&mut s, &shift(Key::Down, false), tx), "⇧↓ steps as ⌘↓ does");
+        assert_eq!(s.preview, Some(Preview { id: order[1].clone(), full: true }));
+        let hidden = s.hide_details;
+        assert!(on_preview_key(&mut s, &shift(Key::Right, false), tx));
+        assert_eq!(s.hide_details, !hidden, "⇧→ hides the details as ⌘→ does");
+        assert!(!on_preview_key(&mut s, &shift(Key::Down, true), tx), "⇧⌘↓ is neither");
     }
 
     #[test]
