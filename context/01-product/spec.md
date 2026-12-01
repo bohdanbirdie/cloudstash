@@ -77,15 +77,19 @@ Rationale:
   line saying where it is from, then what the link reads as.
 - What the library holds about the link sits in a details column beside the
   page, set apart by space with no line: its tags, when it was saved and its
-  source as named rows, then its summary. The toolbar or ⌘→ puts the column
+  source as named rows, then its summary. The toolbar, ⌘→ or ⇧→ puts the column
   away and brings it back, the app remembers that, and the column gives way when the window is too
   narrow for both.
-- ⌘↑ and ⌘↓ go to the link before and after it in the list, as the toolbar's
-  arrows do.
+- ⌘↑ and ⌘↓, or ⇧↑ and ⇧↓, go to the link before and after it in the list, as
+  the toolbar's arrows do.
 - An adapter decides what a link reads as. An X post reads as the post: its
-  author, text, media, link preview and quoted post, with no counts. Every
-  other link shows its title, picture and description with an "Open in
-  browser" button.
+  author, its whole text, media, link preview and quoted post, with no counts.
+  A post that shares an X article shows the article: its cover, title and
+  text with its headings, lists, pictures and code. A quoted post's video
+  plays in place too. Every other link shows its title, picture and
+  description; the toolbar's button opens it in the browser. Rationale for
+  where a long post's text comes from:
+  [decision 0008](./.decisions/0008-read-long-x-posts-from-fxtwitter.md).
 - Any picture in the page (a post's, a link card's, a quoted post's, a plain
   page's) grows out of its place to fill the window on a black stage, between
   the app's own toolbar (the zoom, the way to the browser) and
