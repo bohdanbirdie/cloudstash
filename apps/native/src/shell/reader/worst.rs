@@ -42,7 +42,6 @@ fn worst_post() -> Post {
         date: "Dec 31, 2025".to_owned(),
         links: linked(&text, &[LONG_URL, "@thisisaverylongusernamethatisallowed", "#customer-feedback-from-enterprise-onboarding"]),
         text,
-        truncated: true,
         media: vec![
             picture(4000, 200),
             picture(200, 4000),
@@ -64,6 +63,7 @@ fn worst_post() -> Post {
             media: vec![picture(200, 4000)],
             ..Post::default()
         })),
+        article: None,
     }
 }
 

@@ -8,7 +8,7 @@ use super::{GAP, screen, source_line, video};
 use crate::State;
 use crate::images::{self, Lane, Request};
 use crate::livestore::library::LinkItem;
-use crate::reader::x::{Card, Post};
+use crate::reader::x::{Article, Block, Card, Kind, Mark, Post};
 use crate::shell::{AVATAR, EXPAND, Look, PLAY, VERIFIED, WHOLE, font};
 use crate::theme;
 
@@ -149,13 +149,19 @@ fn gallery(s: &State, post: &Post, l: &Look) -> Option<El> {
 /// `tile` showing the one picture at `url`, which a click opens over the window and a right
 /// click offers to copy.
 fn zooms(s: &State, tile: El, key: &str, url: &str, size: (u32, u32), corners: [f32; 4]) -> El {
-    let pictures = vec![Picture { url: url.to_owned(), size }];
+    zooms_among(s, tile, key, vec![Picture { url: url.to_owned(), size }], 0, corners)
+}
+
+/// `tile` showing `pictures[at]`, which a click opens over the window among the others, to
+/// step through them all.
+fn zooms_among(s: &State, tile: El, key: &str, pictures: Vec<Picture>, at: usize, corners: [f32; 4]) -> El {
+    let url = pictures[at].url.clone();
     let tile = tile
         .key(key.to_owned())
         .cursor(Cursor::ZoomIn)
-        .children(lightbox::still(s, format!("{key}-still"), url, corners))
-        .on_press(move |s: &mut State| lightbox::open(s, pictures.clone(), 0));
-    lightbox::menu(tile, url)
+        .children(lightbox::still(s, format!("{key}-still"), &url, corners))
+        .on_press(move |s: &mut State| lightbox::open(s, pictures.clone(), at));
+    lightbox::menu(tile, &url)
 }
 
 /// The link preview X shows under a post: the picture, the site and the title.
@@ -183,15 +189,90 @@ fn card(s: &State, card: &Card, l: &Look) -> El {
         .on_press(open_url(card.url.clone()))
 }
 
+/// A block of an article's text, set as its kind and marks say.
+fn prose(text: &str, marks: &[(std::ops::Range<usize>, Mark)], size: f32, weight: f32, lh: f32, l: &Look) -> El {
+    let spans = marks
+        .iter()
+        .map(|(r, m)| match m {
+            Mark::Bold => Span::new(r.start, r.end).bold(),
+            Mark::Italic => Span::new(r.start, r.end).italic(),
+            Mark::Link(_) => Span::new(r.start, r.end).color(l.accent),
+        })
+        .collect();
+    marks
+        .iter()
+        .filter_map(|(r, m)| match m {
+            Mark::Link(href) => Some((r, href)),
+            _ => None,
+        })
+        .fold(rich(text.to_owned(), spans), |t, (r, href)| t.link(rune::Link::new(r.clone(), href.clone()).href(href.clone())))
+        .font(font(size, weight).lh(lh))
+        .color(l.fg)
+        .wrap_anywhere()
+        .selectable(true)
+        .on_link(|_: &mut State, href: &str, _: &mut rune::Tx| crate::open_link(href))
+}
+
+/// An X article the post shares, as X lays it out: the cover, the title, then its blocks. Its
+/// pictures open over the window together, so the viewer steps through all of them.
+fn article(s: &State, a: &Article, l: &Look) -> El {
+    let pictures: Vec<Picture> = a
+        .cover
+        .iter()
+        .cloned()
+        .chain(a.blocks.iter().filter_map(|b| match b {
+            Block::Picture(url, size) => Some((url.clone(), *size)),
+            _ => None,
+        }))
+        .map(|(url, size)| Picture { url, size })
+        .collect();
+    let picture = |url: &str| {
+        let at = pictures.iter().position(|p| p.url == url).unwrap_or(0);
+        let size = pictures[at].size;
+        let tile = el().w_full().aspect_ratio(if size.1 == 0 { 16.0 / 9.0 } else { size.0 as f32 / size.1 as f32 }).radius(RADIUS).fill(l.tile);
+        zooms_among(s, tile, &format!("x-article-picture-{at}"), pictures.clone(), at, [RADIUS; 4]).child(ring(RADIUS, l))
+    };
+    let blocks = a.blocks.iter().map(|b| match b {
+        Block::Picture(url, _) => picture(url),
+        Block::Code(code) => col().w_full().padding(14.0).radius(10.0).fill(l.hover).child(
+            rich(code.clone(), vec![Span::new(0, code.len()).mono()]).font(font(13.5, 400.0).lh(20.0)).color(l.fg).wrap_anywhere().selectable(true),
+        ),
+        Block::Text { kind, text: words, marks } => match kind {
+            Kind::Heading => prose(words, marks, 21.0, 700.0, 28.0, l).mt(8.0),
+            Kind::Subheading => prose(words, marks, 18.0, 650.0, 24.0, l).mt(4.0),
+            Kind::Quote => row()
+                .w_full()
+                .gap(14.0)
+                .child(el().w(3.0).h_full().radius(1.5).fill(l.line2))
+                .child(prose(words, marks, 17.0, 400.0, 26.0, l).grow(1.0).min_w(0.0)),
+            Kind::Bullet | Kind::Numbered(_) => {
+                let lead = if let Kind::Numbered(n) = kind { format!("{n}.") } else { "•".to_owned() };
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .child(text(lead).font(font(17.0, 400.0).lh(26.0).features("'tnum' 1")).color(l.fg3).w(22.0))
+                    .child(prose(words, marks, 17.0, 400.0, 26.0, l).grow(1.0).min_w(0.0))
+            }
+            Kind::Paragraph => prose(words, marks, 17.0, 400.0, 26.0, l),
+        },
+    });
+    col()
+        .w_full()
+        .gap(GAP)
+        .children(a.cover.as_ref().map(|(url, _)| picture(url)))
+        .child(text(a.title.clone()).font(font(26.0, 700.0).lh(32.0)).color(l.fg).wrap().selectable(true))
+        .children(blocks)
+}
+
 /// A quoted post, smaller and framed; a click opens it on x.com.
 fn quote(s: &State, q: &Post, l: &Look) -> El {
     let head = row().w_full().gap(8.0).center_y().child(avatar(q.author.avatar.as_deref(), 22.0, l)).child(byline(q, 14.0, true, l));
     let picture = q.media.first().map(|m| {
         let radius = RADIUS - QUOTE_PAD;
-        let tile = el().w_full().h(220.0).radius(radius).fill(l.tile);
         if m.video.is_some() {
-            return tile.clip_rounded(radius).pixels_fit(&images::picture(&Request::whole(&m.image, WHOLE)), SurfaceFit::Fill).child(play(44.0));
+            return media(s, q, 0, [radius; 4], l).w_full().h(220.0);
         }
+        let tile = el().w_full().h(220.0).radius(radius).fill(l.tile);
         zooms(s, tile, "x-quote-picture", &m.image, m.size, [radius; 4])
     });
     col()
@@ -203,6 +284,7 @@ fn quote(s: &State, q: &Post, l: &Look) -> El {
         .hover(l.hover)
         .child(head)
         .children((!q.text.is_empty()).then(|| body(q, 15.0, 21.0, l)))
+        .children(q.article.as_ref().map(|a| text(a.title.clone()).font(font(15.0, 600.0).lh(21.0)).color(l.fg).wrap()))
         .children(picture)
         .child(ring(RADIUS, l))
         .on_press(open_url(q.url.clone()))
@@ -222,9 +304,7 @@ pub fn view(s: &State, link: &LinkItem, post: &Post, l: &Look) -> El {
         .child(source_line(link, if post.date.is_empty() { &[] } else { std::slice::from_ref(&post.date) }, l))
         .child(head)
         .children((!post.text.is_empty()).then(|| body(post, 17.0, 26.0, l)))
-        .children(post.truncated.then(|| {
-            text("Read the whole post on X").font(font(15.0, 500.0)).color(l.accent).cursor(Cursor::Pointer).on_press(open_url(post.url.clone()))
-        }))
+        .children(post.article.as_ref().map(|a| article(s, a, l)))
         .children(gallery(s, post, l))
         .children(post.card.as_ref().filter(|_| post.media.is_empty()).map(|c| card(s, c, l)))
         .children(post.quote.as_deref().map(|q| quote(s, q, l)))

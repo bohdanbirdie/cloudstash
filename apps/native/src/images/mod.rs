@@ -1,7 +1,8 @@
 //! Remote pictures for the app, kept as small copies on disk. The app asks for a picture at the
 //! size it draws it ([`Request`]) and gets a [`Pixels`] that fills in when it's ready; it says
-//! which pictures are on screen ([`visible`]) and which it will want later ([`prefetch`]), and
-//! reads [`stats`] for the dev meter. Nothing here knows about the views or the meter.
+//! which pictures are on screen ([`visible`]) and which it will want later ([`prefetch`]), marks
+//! each build of the views ([`building`]), and reads [`stats`] for the dev meter. Nothing here
+//! knows about the views or the meter.
 //!
 //! A picture is downloaded once, shrunk to its size and saved (`store`, `codec`); every later
 //! load reads that small file. Downloads wait in one queue (`fetch`): what's on screen first,
@@ -31,7 +32,7 @@ const BACKGROUND: usize = 4;
 /// Small copies read from disk and decoded at once.
 const DISK: usize = 4;
 /// Bytes of decoded pictures kept in memory; past it the least recently drawn go first, never
-/// one on screen.
+/// one on screen or one the last two builds of the views asked for.
 const MEMORY: u64 = 80 * 1024 * 1024;
 
 /// How long a download that might work later (offline, timed out) waits before it's tried again.
@@ -109,6 +110,10 @@ struct Inner {
     memory: HashMap<Request, (Pixels, u64)>,
     memory_bytes: u64,
     uses: u64,
+    /// Where the last two builds of the views started counting `uses`: what they asked for is
+    /// being drawn, so it stays, or the next build would find it gone, show it empty and load it
+    /// again, and loading it would push out another one drawn beside it, over and over.
+    builds: [u64; 2],
     /// The pictures on screen, kept in memory whatever their age.
     shown: HashSet<Request>,
     /// The pictures an opened picture is showing big, kept the same way.
@@ -175,6 +180,12 @@ pub fn reset() {
     let fill = std::mem::take(&mut g.fill);
     drop(g);
     prefetch(fill);
+}
+
+/// The views are being built again: what this build and the last one ask for stays in memory.
+pub fn building() {
+    let mut g = inner();
+    g.builds = [g.builds[1], g.uses + 1];
 }
 
 /// The picture for `req`, empty until it loads, and left empty if it can't be.
@@ -277,15 +288,20 @@ fn decoded_bytes(req: &Request) -> u64 {
 }
 
 impl Inner {
-    /// Drops the least recently asked-for pictures until memory fits, never one on screen or
-    /// still downloading, since a download fills the pixels it finds here.
+    /// Drops the least recently asked-for pictures until memory fits, never one on screen, one
+    /// a recent build drew, or one still downloading, since a download fills the pixels it finds
+    /// here.
     fn trim(&mut self) {
         while self.memory_bytes > MEMORY {
             let Some(old) = self
                 .memory
                 .iter()
-                .filter(|(req, _)| {
-                    !self.shown.contains(*req) && !self.held.contains(*req) && !self.queue.contains_key(*req) && !self.running.contains_key(*req)
+                .filter(|(req, (_, used))| {
+                    *used < self.builds[0]
+                        && !self.shown.contains(*req)
+                        && !self.held.contains(*req)
+                        && !self.queue.contains_key(*req)
+                        && !self.running.contains_key(*req)
                 })
                 .min_by_key(|(_, (_, used))| *used)
                 .map(|(req, _)| req.clone())
@@ -460,6 +476,30 @@ mod tests {
         assert!(!g.missing(&gone), "a failed picture isn't downloaded again");
         assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_the_last_two_builds_drew_stays_in_memory_over_the_limit() {
+        let big = |i: usize| Request::whole(&format!("https://a.com/{i}"), (1400, 1400));
+        let mut g = Inner::default();
+        let ask = |g: &mut Inner, req: &Request| {
+            g.uses += 1;
+            let now = g.uses;
+            g.memory.insert(req.clone(), (Pixels::new(), now));
+            g.memory_bytes += decoded_bytes(req);
+            g.trim();
+        };
+        let many = (MEMORY / decoded_bytes(&big(0))) as usize + 4;
+        g.builds = [g.builds[1], g.uses + 1];
+        for i in 0..many {
+            ask(&mut g, &big(i));
+        }
+        assert_eq!(g.memory.len(), many, "one build draws them all");
+        g.builds = [g.builds[1], g.uses + 1];
+        g.builds = [g.builds[1], g.uses + 1];
+        ask(&mut g, &big(many));
+        assert!(g.memory_bytes <= MEMORY, "two builds later the old ones may go");
+        assert!(g.memory.contains_key(&big(many)));
     }
 
     #[test]
